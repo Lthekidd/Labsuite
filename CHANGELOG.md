@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.10.56 - 2026-12-28
+
+### LabDisplay: Vertical / Portrait Monitor Bounds & Canvas Alignment Fix
+
+- **True Rotated Desktop Dimensions (`bounds` vs `sourceMode`)**:
+  - Updated `LabDisplayHelper` to read true rotated desktop dimensions (`1440×2560` for 90°/270° portrait displays) from `GetMonitorInfo` while preserving unrotated `sourceWidth` / `sourceHeight` (`2560×1440`) for driver mode matching and `SetDisplayConfig`.
+  - Fixed `apply-topology` to automatically map rotated portrait bounds back to pre-rotation CCD `sourceMode` dimensions when applying layouts.
+  - Centered the interactive 2D monitor topology canvas cleanly across any container width so vertical monitors render tall without overlapping adjacent monitors.
+
 ## 2.10.55 - 2026-12-27
 
 ### LabDisplay Mini App (Multi-Monitor Manager & PowerToys Display Utilities)

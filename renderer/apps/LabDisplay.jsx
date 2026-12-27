@@ -156,23 +156,30 @@ function buildQuickCombos(displays) {
 }
 
 function buildDraftFromDisplays(displays) {
-  return (displays || []).map(d => ({
-    key: d.key,
-    displayNumber: d.displayNumber,
-    friendlyName: d.friendlyName,
-    outputTechnology: d.outputTechnology,
-    enabled: Boolean(d.active),
-    isPrimary: Boolean(d.isPrimary),
-    x: d.bounds?.x || 0,
-    y: d.bounds?.y || 0,
-    width: d.bounds?.width || d.edid?.nativeWidth || 1920,
-    height: d.bounds?.height || d.edid?.nativeHeight || 1080,
-    refreshHz: d.refreshRateHz || 60,
-    refreshNumerator: d.refreshNumerator || 0,
-    refreshDenominator: d.refreshDenominator || 0,
-    rotation: d.rotation || 0,
-    dpiPercent: d.dpiPercent || 100
-  }));
+  return (displays || []).map(d => {
+    const w = d.bounds?.width || d.edid?.nativeWidth || 1920;
+    const h = d.bounds?.height || d.edid?.nativeHeight || 1080;
+    const isPortraitRot = d.rotation === 90 || d.rotation === 270;
+    return {
+      key: d.key,
+      displayNumber: d.displayNumber,
+      friendlyName: d.friendlyName,
+      outputTechnology: d.outputTechnology,
+      enabled: Boolean(d.active),
+      isPrimary: Boolean(d.isPrimary),
+      x: d.bounds?.x || 0,
+      y: d.bounds?.y || 0,
+      width: w,
+      height: h,
+      sourceWidth: d.sourceWidth || (isPortraitRot ? h : w),
+      sourceHeight: d.sourceHeight || (isPortraitRot ? w : h),
+      refreshHz: d.refreshRateHz || 60,
+      refreshNumerator: d.refreshNumerator || 0,
+      refreshDenominator: d.refreshDenominator || 0,
+      rotation: d.rotation || 0,
+      dpiPercent: d.dpiPercent || 100
+    };
+  });
 }
 
 function recordShortcutString(e) {
@@ -316,8 +323,11 @@ export default function LabDisplay({ active = true }) {
   // Sync Inspector mode form when selected display changes
   useEffect(() => {
     if (!selectedDisplay) return;
-    setEditWidth(selectedDisplay.bounds?.width || selectedDisplay.edid?.nativeWidth || 1920);
-    setEditHeight(selectedDisplay.bounds?.height || selectedDisplay.edid?.nativeHeight || 1080);
+    const isPortraitRot = selectedDisplay.rotation === 90 || selectedDisplay.rotation === 270;
+    const fallbackW = selectedDisplay.bounds?.width || selectedDisplay.edid?.nativeWidth || 1920;
+    const fallbackH = selectedDisplay.bounds?.height || selectedDisplay.edid?.nativeHeight || 1080;
+    setEditWidth(selectedDisplay.sourceWidth || (isPortraitRot ? fallbackH : fallbackW));
+    setEditHeight(selectedDisplay.sourceHeight || (isPortraitRot ? fallbackW : fallbackH));
     setEditHz(Math.round(selectedDisplay.refreshRateHz || 60));
     setEditDpi(selectedDisplay.dpiPercent || 100);
     setEditRotation(selectedDisplay.rotation || 0);
@@ -400,7 +410,7 @@ export default function LabDisplay({ active = true }) {
 
   const canvasTransform = useMemo(() => {
     if (activeDraftMonitors.length === 0) {
-      return { minX: 0, minY: 0, scale: 0.1, offsetX: 40, offsetY: 40 };
+      return { centerX: 0, centerY: 0, scale: 0.1 };
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const m of activeDraftMonitors) {
@@ -411,12 +421,14 @@ export default function LabDisplay({ active = true }) {
     }
     const spanW = Math.max(1200, maxX - minX);
     const spanH = Math.max(800, maxY - minY);
-    const viewW = 680;
-    const viewH = 250;
+    const viewW = 720;
+    const viewH = 260;
     const scale = Math.min(viewW / spanW, viewH / spanH, 0.14);
-    const offsetX = (740 - (maxX - minX) * scale) / 2;
-    const offsetY = (290 - (maxY - minY) * scale) / 2;
-    return { minX, minY, scale, offsetX, offsetY };
+    return {
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2,
+      scale
+    };
   }, [activeDraftMonitors]);
 
   const handleCanvasPointerDown = (e, mon) => {
@@ -591,14 +603,19 @@ export default function LabDisplay({ active = true }) {
       const hz = override.hz ?? editHz;
       const dpi = override.dpi ?? editDpi;
       const rot = override.rotation ?? editRotation;
+      const isPortraitRot = Number(rot) === 90 || Number(rot) === 270;
+      const desktopW = isPortraitRot ? Math.min(Number(w), Number(h)) : Number(w);
+      const desktopH = isPortraitRot ? Math.max(Number(w), Number(h)) : Number(h);
 
       const updatedMonitors = draft.map(m => {
         if (m.key !== selectedDisplay.key) return m;
         return {
           ...m,
           enabled: true,
-          width: Number(w),
-          height: Number(h),
+          width: desktopW,
+          height: desktopH,
+          sourceWidth: Number(w),
+          sourceHeight: Number(h),
           refreshHz: Number(hz),
           refreshNumerator: 0,
           refreshDenominator: 0,
@@ -963,10 +980,10 @@ export default function LabDisplay({ active = true }) {
                 }}
               >
                 {activeDraftMonitors.map(mon => {
-                  const left = canvasTransform.offsetX + (mon.x - canvasTransform.minX) * canvasTransform.scale;
-                  const top = canvasTransform.offsetY + (mon.y - canvasTransform.minY) * canvasTransform.scale;
-                  const w = Math.max(88, mon.width * canvasTransform.scale);
-                  const h = Math.max(56, mon.height * canvasTransform.scale);
+                  const leftExpr = `calc(50% + ${(mon.x - canvasTransform.centerX) * canvasTransform.scale}px)`;
+                  const topExpr = `calc(50% + ${(mon.y - canvasTransform.centerY) * canvasTransform.scale}px)`;
+                  const w = Math.max(52, mon.width * canvasTransform.scale);
+                  const h = Math.max(52, mon.height * canvasTransform.scale);
                   const isSelected = mon.key === selectedKey;
 
                   return (
@@ -975,8 +992,8 @@ export default function LabDisplay({ active = true }) {
                       onPointerDown={(e) => handleCanvasPointerDown(e, mon)}
                       style={{
                         position: 'absolute',
-                        left: `${left}px`,
-                        top: `${top}px`,
+                        left: leftExpr,
+                        top: topExpr,
                         width: `${w}px`,
                         height: `${h}px`,
                         borderRadius: '10px',
@@ -1512,7 +1529,9 @@ export default function LabDisplay({ active = true }) {
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                             {mode.refreshRates.map(hz => {
-                              const isCurrent = selectedDisplay.bounds.width === mode.width && selectedDisplay.bounds.height === mode.height && Math.round(selectedDisplay.refreshRateHz) === hz;
+                              const srcW = selectedDisplay.sourceWidth || selectedDisplay.bounds.width;
+                              const srcH = selectedDisplay.sourceHeight || selectedDisplay.bounds.height;
+                              const isCurrent = srcW === mode.width && srcH === mode.height && Math.round(selectedDisplay.refreshRateHz) === hz;
                               return (
                                 <button
                                   key={hz}

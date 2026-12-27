@@ -22,6 +22,7 @@ async function main() {
     const primary = inspect.displays.find(d => d.active);
     assert.ok(primary, 'At least one active display must exist');
     assert.ok(primary.bounds && primary.bounds.width > 0 && primary.bounds.height > 0, 'Active display must report physical bounds');
+    assert.ok(primary.sourceWidth > 0 && primary.sourceHeight > 0, 'Active display must report unrotated source dimensions');
     assert.ok(Array.isArray(primary.supportedModes) && primary.supportedModes.length > 0, 'Active display must enumerate supported modes');
     assert.ok(inspect.rawTopologySnapshot && Array.isArray(inspect.rawTopologySnapshot.paths), 'Raw CCD snapshot must be included for safe revert');
     console.log(`[PASS] Native CCD inspect (${inspect.displays.length} display(s), primary=${primary.bounds.width}x${primary.bounds.height}@${primary.refreshRateHz}Hz)`);

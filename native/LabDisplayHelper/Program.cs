@@ -1070,27 +1070,59 @@ namespace LabDisplayHelper
                 }
 
                 int width = 0, height = 0, posX = 0, posY = 0;
+                int sourceWidth = 0, sourceHeight = 0;
+                int rotDegrees = RotationToDegrees(p.targetInfo.rotation);
+
                 if (isActive && p.sourceInfo.modeInfoIdx < allModes.Length && allModes[p.sourceInfo.modeInfoIdx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
                 {
                     var sm = allModes[p.sourceInfo.modeInfoIdx].union.sourceMode;
-                    width = (int)sm.width;
-                    height = (int)sm.height;
+                    sourceWidth = (int)sm.width;
+                    sourceHeight = (int)sm.height;
                     posX = sm.position.x;
                     posY = sm.position.y;
                 }
-                else if (hMon != null)
+
+                if (hMon != null)
                 {
+                    // GetMonitorInfo rcMonitor always returns true rotated desktop dimensions (e.g. 1440x2560 when rotated 90 deg)
                     width = hMon.Bounds.right - hMon.Bounds.left;
                     height = hMon.Bounds.bottom - hMon.Bounds.top;
                     posX = hMon.Bounds.left;
                     posY = hMon.Bounds.top;
                 }
+                else
+                {
+                    width = sourceWidth;
+                    height = sourceHeight;
+                    if (isActive && (rotDegrees == 90 || rotDegrees == 270) && width > height)
+                    {
+                        int tmp = width;
+                        width = height;
+                        height = tmp;
+                    }
+                }
+
+                if (sourceWidth == 0 || sourceHeight == 0)
+                {
+                    sourceWidth = (rotDegrees == 90 || rotDegrees == 270) ? height : width;
+                    sourceHeight = (rotDegrees == 90 || rotDegrees == 270) ? width : height;
+                }
 
                 var edid = ReadEdidFromRegistry(meta.monitorDevicePath, width, height);
                 if (!isActive && width == 0 && edid.ContainsKey("nativeWidth"))
                 {
-                    width = Convert.ToInt32(edid["nativeWidth"]);
-                    height = Convert.ToInt32(edid["nativeHeight"]);
+                    sourceWidth = Convert.ToInt32(edid["nativeWidth"]);
+                    sourceHeight = Convert.ToInt32(edid["nativeHeight"]);
+                    if (rotDegrees == 90 || rotDegrees == 270)
+                    {
+                        width = sourceHeight;
+                        height = sourceWidth;
+                    }
+                    else
+                    {
+                        width = sourceWidth;
+                        height = sourceHeight;
+                    }
                 }
 
                 double refreshHz = 0;
@@ -1193,6 +1225,8 @@ namespace LabDisplayHelper
                     { "sourceId", p.sourceInfo.id },
                     { "targetId", p.targetInfo.id },
                     { "bounds", new Dictionary<string, object> { { "x", posX }, { "y", posY }, { "width", width }, { "height", height } } },
+                    { "sourceWidth", sourceWidth },
+                    { "sourceHeight", sourceHeight },
                     { "workArea", hMon != null
                         ? new Dictionary<string, object> { { "x", hMon.WorkArea.left }, { "y", hMon.WorkArea.top }, { "width", hMon.WorkArea.right - hMon.WorkArea.left }, { "height", hMon.WorkArea.bottom - hMon.WorkArea.top } }
                         : new Dictionary<string, object> { { "x", posX }, { "y", posY }, { "width", width }, { "height", height } }
@@ -1554,10 +1588,23 @@ namespace LabDisplayHelper
                 int rotDeg = r.ContainsKey("rotation") ? Convert.ToInt32(r["rotation"]) : RotationToDegrees(chosenPath.targetInfo.rotation);
                 chosenPath.targetInfo.rotation = DegreesToRotation(rotDeg);
 
-                uint reqWidth = r.ContainsKey("width") ? Convert.ToUInt32(r["width"]) : 0;
-                uint reqHeight = r.ContainsKey("height") ? Convert.ToUInt32(r["height"]) : 0;
+                uint reqWidth = r.ContainsKey("sourceWidth") && Convert.ToUInt32(r["sourceWidth"]) > 0
+                    ? Convert.ToUInt32(r["sourceWidth"])
+                    : (r.ContainsKey("width") ? Convert.ToUInt32(r["width"]) : 0);
+                uint reqHeight = r.ContainsKey("sourceHeight") && Convert.ToUInt32(r["sourceHeight"]) > 0
+                    ? Convert.ToUInt32(r["sourceHeight"])
+                    : (r.ContainsKey("height") ? Convert.ToUInt32(r["height"]) : 0);
                 int reqX = (r.ContainsKey("x") ? Convert.ToInt32(r["x"]) : 0) - originX;
                 int reqY = (r.ContainsKey("y") ? Convert.ToInt32(r["y"]) : 0) - originY;
+
+                // CCD sourceMode expects unrotated surface dimensions; if desktop portrait bounds were supplied without sourceWidth/sourceHeight, swap back for 90/270 deg
+                if (!(r.ContainsKey("sourceWidth") && Convert.ToUInt32(r["sourceWidth"]) > 0) &&
+                    (rotDeg == 90 || rotDeg == 270) && reqWidth > 0 && reqHeight > 0 && reqWidth < reqHeight)
+                {
+                    uint tmp = reqWidth;
+                    reqWidth = reqHeight;
+                    reqHeight = tmp;
+                }
 
                 if (r.ContainsKey("refreshNumerator") && r.ContainsKey("refreshDenominator") && Convert.ToUInt32(r["refreshDenominator"]) > 0)
                 {

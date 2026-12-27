@@ -448,6 +448,8 @@ async function applyCombo({ keys, requireConfirm = true } = {}) {
     }
     const width = d.bounds?.width || d.edid?.nativeWidth || 0;
     const height = d.bounds?.height || d.edid?.nativeHeight || 0;
+    const sourceWidth = d.sourceWidth || ((d.rotation === 90 || d.rotation === 270) ? height : width);
+    const sourceHeight = d.sourceHeight || ((d.rotation === 90 || d.rotation === 270) ? width : height);
     let x = d.bounds?.x || 0;
     let y = d.bounds?.y || 0;
 
@@ -465,6 +467,8 @@ async function applyCombo({ keys, requireConfirm = true } = {}) {
       y,
       width,
       height,
+      sourceWidth,
+      sourceHeight,
       refreshHz: d.refreshRateHz || 0,
       refreshNumerator: d.refreshNumerator || 0,
       refreshDenominator: d.refreshDenominator || 0,
@@ -497,6 +501,8 @@ async function saveProfile({ id, name, hotkey = '', restoreWindows = false, capt
       y: d.bounds?.y || 0,
       width: d.bounds?.width || d.edid?.nativeWidth || 0,
       height: d.bounds?.height || d.edid?.nativeHeight || 0,
+      sourceWidth: d.sourceWidth || 0,
+      sourceHeight: d.sourceHeight || 0,
       refreshHz: d.refreshRateHz || 0,
       refreshNumerator: d.refreshNumerator || 0,
       refreshDenominator: d.refreshDenominator || 0,
