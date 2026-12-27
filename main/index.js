@@ -820,6 +820,12 @@ app.on('ready', () => {
     console.warn('LabSuite: Failed to initialize LabHWMonitor:', err.message);
   }
 
+  try {
+    require('./labDisplay').init(() => mainWindow, () => require('./tray').updateTrayMenu());
+  } catch (err) {
+    console.warn('LabSuite: Failed to initialize LabDisplay:', err.message);
+  }
+
   let hasVmProtectGuests = false;
   try {
     const storedGuests = JSON.parse(db.getSetting('vm_protect_guests') || '[]');
@@ -965,6 +971,11 @@ function beginQuitCleanup() {
       });
     } catch (err) {
       console.error('LabSuite: Failed to stop VM Protect before quit:', err.message);
+    }
+    try {
+      require('./labDisplay').cleanup();
+    } catch (err) {
+      console.error('LabSuite: Failed to clean up LabDisplay before quit:', err.message);
     }
   }
 }

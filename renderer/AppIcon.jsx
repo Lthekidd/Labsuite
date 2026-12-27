@@ -15,6 +15,7 @@ import { MusicNotes } from '@phosphor-icons/react/MusicNotes';
 import { FileXls } from '@phosphor-icons/react/FileXls';
 import LabShotMark from './LabShotMark';
 import LabMediaMark from './LabMediaMark';
+import LabDisplayMark from './LabDisplayMark';
 
 const APP_ICONS = {
   hub: SquaresFour,
@@ -47,6 +48,9 @@ export default function AppIcon({
   }
   if (appId === 'labmedia') {
     return <LabMediaMark size={size} className={props.className || ''} style={props.style} color={color} />;
+  }
+  if (appId === 'labdisplay') {
+    return <LabDisplayMark size={size} className={props.className || ''} style={props.style} />;
   }
 
   const Icon = APP_ICONS[appId] || Package;

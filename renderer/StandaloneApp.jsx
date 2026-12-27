@@ -16,6 +16,8 @@ const LabShotOverlay = lazy(() => import('./apps/LabShotOverlay'));
 const LabShotPin = lazy(() => import('./apps/LabShotPin'));
 const LabHWMonitor = lazy(() => import('./apps/LabHWMonitor'));
 const CryptPadSheets = lazy(() => import('./apps/CryptPadSheets'));
+const LabDisplay = lazy(() => import('./apps/LabDisplay'));
+const LabDisplayColorPicker = lazy(() => import('./apps/LabDisplayColorPicker'));
 
 const ipcRenderer = window.electron?.ipcRenderer;
 
@@ -28,7 +30,8 @@ const APP_META = {
   lan:          { title: 'Network Drive', icon: 'lan', color: '#10b981' },
   'vm-protect': { title: 'VM Protect', icon: 'vm-protect', color: '#2dd4bf' },
   labshot:      { title: 'LabShot', icon: 'labshot', color: '#a78bfa' },
-  hwmonitor:    { title: 'LabHWMonitor', icon: 'hwmonitor', color: '#10b981' }
+  hwmonitor:    { title: 'LabHWMonitor', icon: 'hwmonitor', color: '#10b981' },
+  labdisplay:   { title: 'LabDisplay', icon: 'labdisplay', color: '#38bdf8' }
 };
 
 // ── Standalone App Shell ────────────────────────────────────────────────────
@@ -51,6 +54,16 @@ export default function StandaloneApp({ appId, filePath }) {
       <ErrorBoundary compact>
         <Suspense fallback={null}>
           <LabShotPin />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (appId === 'labdisplay-picker') {
+    return (
+      <ErrorBoundary compact>
+        <Suspense fallback={null}>
+          <LabDisplayColorPicker />
         </Suspense>
       </ErrorBoundary>
     );
@@ -80,6 +93,8 @@ export default function StandaloneApp({ appId, filePath }) {
         return <LabShot />;
       case 'hwmonitor':
         return <LabHWMonitor />;
+      case 'labdisplay':
+        return <LabDisplay />;
       default:
         return (
           <div style={{ padding: '40px', color: 'var(--text-secondary)', textAlign: 'center' }}>

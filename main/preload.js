@@ -277,7 +277,32 @@ const INVOKE_CHANNELS = new Set([
   'cryptpad:saveSession',
   'cryptpad:backupSession',
   'cryptpad:restoreSession',
-  'cryptpad:getSessionStatus'
+  'cryptpad:getSessionStatus',
+
+  // LabDisplay API
+  'labdisplay:getState',
+  'labdisplay:applyTopology',
+  'labdisplay:confirmTopology',
+  'labdisplay:revertTopology',
+  'labdisplay:applyCombo',
+  'labdisplay:saveProfile',
+  'labdisplay:deleteProfile',
+  'labdisplay:applyProfile',
+  'labdisplay:updateSettings',
+  'labdisplay:setBrightness',
+  'labdisplay:setContrast',
+  'labdisplay:setInputSource',
+  'labdisplay:setGamma',
+  'labdisplay:setAwake',
+  'labdisplay:identify',
+  'labdisplay:gatherWindows',
+  'labdisplay:snapshotWindows',
+  'labdisplay:restoreWindows',
+  'labdisplay:toggleTopmost',
+  'labdisplay:startColorPicker',
+  'labdisplay:getColorPickerScreen',
+  'labdisplay:completeColorPicker',
+  'labdisplay:cancelColorPicker'
 ]);
 
 const LISTEN_CHANNELS = new Set([
@@ -323,7 +348,11 @@ const LISTEN_CHANNELS = new Set([
 
   // LabMedia Listen Channels
   'labmedia:statusChanged',
-  'app:navigate'
+  'app:navigate',
+
+  // LabDisplay Listen Channels
+  'labdisplay:stateChanged',
+  'labdisplay:colorPicked'
 ]);
 
 const SEND_CHANNELS = new Set([

@@ -8,6 +8,7 @@ const backupWorker = require('./backupWorker');
 const rclone = require('./rclone');
 const remoteSafety = require('./remoteSafety');
 const mediaWidget = require('./mediaWidget');
+const labDisplay = require('./labDisplay');
 
 let mainWindowGetter = null;
 
@@ -350,6 +351,75 @@ function updateTrayMenu() {
             })
           }
         ]
+      },
+      { type: 'separator' }
+    );
+  }
+
+  if (labDisplay.isSupported() && labDisplay.isLabDisplayInstalled()) {
+    const profiles = labDisplay.getProfiles();
+    const awake = labDisplay.getPublicAwakeState();
+    const displaySubmenu = [];
+
+    if (profiles.length > 0) {
+      for (const profile of profiles) {
+        const enabledCount = Array.isArray(profile.monitors) ? profile.monitors.filter(m => m.enabled).length : 0;
+        displaySubmenu.push({
+          label: `${profile.name}${enabledCount ? ` (${enabledCount} display${enabledCount === 1 ? '' : 's'})` : ''}`,
+          click: () => {
+            labDisplay.applyProfile({ id: profile.id }).catch(error => {
+              console.error('Tray: failed to apply display profile:', error.message);
+            });
+          }
+        });
+      }
+      displaySubmenu.push({ type: 'separator' });
+    }
+
+    displaySubmenu.push(
+      {
+        label: awake.mode === 'display' ? 'Awake: Screen On (Click to Disable)' : 'Awake: Keep Screen On',
+        type: 'checkbox',
+        checked: awake.mode === 'display',
+        click: () => {
+          labDisplay.setAwake({ mode: awake.mode === 'display' ? 'off' : 'display' });
+        }
+      },
+      {
+        label: 'Gather Windows to Primary',
+        click: () => {
+          labDisplay.gatherWindows().catch(error => {
+            console.error('Tray: failed to gather windows:', error.message);
+          });
+        }
+      },
+      {
+        label: 'Identify Monitors',
+        click: () => {
+          labDisplay.identifyMonitors().catch(error => {
+            console.error('Tray: failed to identify monitors:', error.message);
+          });
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'Open LabDisplay',
+        click: () => {
+          const win = getMainWindow();
+          if (win) {
+            if (win.isMinimized()) win.restore();
+            win.show();
+            win.focus();
+            win.webContents.send('app:navigate', 'labdisplay');
+          }
+        }
+      }
+    );
+
+    template.splice(template.length - 1, 0,
+      {
+        label: 'LabDisplay',
+        submenu: displaySubmenu
       },
       { type: 'separator' }
     );

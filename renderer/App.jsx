@@ -31,7 +31,8 @@ const WORKSPACE_LOADERS = {
   labshot: createModuleLoader(() => import('./apps/LabShot')),
   hwmonitor: createModuleLoader(() => import('./apps/LabHWMonitor')),
   wol: createModuleLoader(() => import('./apps/WakeOnLan')),
-  labmedia: createModuleLoader(() => import('./apps/LabMedia'))
+  labmedia: createModuleLoader(() => import('./apps/LabMedia')),
+  labdisplay: createModuleLoader(() => import('./apps/LabDisplay'))
 };
 
 const LabSuiteBackup = React.memo(lazy(WORKSPACE_LOADERS.backup));
@@ -44,6 +45,7 @@ const LabHWMonitor = React.memo(lazy(WORKSPACE_LOADERS.hwmonitor));
 const LanPeerDrive = React.memo(lazy(WORKSPACE_LOADERS.lan));
 const WakeOnLan = React.memo(lazy(WORKSPACE_LOADERS.wol));
 const LabMedia = React.memo(lazy(WORKSPACE_LOADERS.labmedia));
+const LabDisplay = React.memo(lazy(WORKSPACE_LOADERS.labdisplay));
 const CryptPadSheets = React.memo(lazy(WORKSPACE_LOADERS.cryptpad));
 const MemoizedAppHub = React.memo(AppHub);
 
@@ -62,7 +64,8 @@ const WORKSPACE_REGISTRY = {
   todo: { id: 'todo', mode: 'standalone', retention: 'window', loader: WORKSPACE_LOADERS.todo },
   'vm-protect': { id: 'vm-protect', mode: 'standalone', retention: 'window', loader: WORKSPACE_LOADERS['vm-protect'] },
   wol: { id: 'wol', mode: 'embedded', retention: 'light', loader: WORKSPACE_LOADERS.wol },
-  labmedia: { id: 'labmedia', mode: 'embedded', retention: 'light', loader: WORKSPACE_LOADERS.labmedia }
+  labmedia: { id: 'labmedia', mode: 'embedded', retention: 'light', loader: WORKSPACE_LOADERS.labmedia },
+  labdisplay: { id: 'labdisplay', mode: 'embedded', retention: 'light', loader: WORKSPACE_LOADERS.labdisplay }
 };
 
 const MAX_HEAVY_WORKSPACES = 4;
@@ -463,6 +466,8 @@ export default function App() {
         return isAppInstalled('wol') ? <WakeOnLan active={active} /> : null;
       case 'labmedia':
         return isAppInstalled('labmedia') ? <LabMedia active={active} /> : null;
+      case 'labdisplay':
+        return isAppInstalled('labdisplay') ? <LabDisplay active={active} /> : null;
       case 'cryptpad':
         return isAppInstalled('cryptpad') ? <CryptPadSheets active={active} /> : null;
       case 'settings':

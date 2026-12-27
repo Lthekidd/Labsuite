@@ -62,6 +62,10 @@ jobs:
             throw "Tag v$tagVersion does not match package.json version $packageVersion"
           }
 
+      - name: Build native LabDisplay helper
+        shell: pwsh
+        run: ./scripts/build-labdisplay-helper.ps1
+
       - name: Run automated tests
         run: npm test
 

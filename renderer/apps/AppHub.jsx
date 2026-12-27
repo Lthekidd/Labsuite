@@ -30,6 +30,7 @@ const HUB_APPS = [
   { id: 'todo', icon: 'todo', label: 'Task Board', description: 'Organize your life with an encrypted Kanban board using native drag-and-drop mechanics.', color: '#ec4899', category: 'Productivity', mode: 'standalone' },
   { id: 'wol', icon: 'wol', label: 'Wake-on-LAN', description: 'Power on your configured local network computers remotely by sending UDP Magic Packets.', color: '#ea580c', category: 'Networking', mode: 'embedded' },
   { id: 'labmedia', icon: 'labmedia', label: 'LabMedia', description: 'Displays Spotify, YouTube, and YouTube Music track details and playback controls in unused taskbar space.', color: '#1db954', category: 'Utilities', mode: 'embedded' },
+  { id: 'labdisplay', icon: 'labdisplay', label: 'LabDisplay', description: 'Multi-monitor topology & profile switcher, EDID diagnostics, DDC/CI brightness, Awake, and PowerToys display tools.', color: '#38bdf8', category: 'Utilities', mode: 'dual' },
 ];
 
 function renderIcon(icon, size = 32) {

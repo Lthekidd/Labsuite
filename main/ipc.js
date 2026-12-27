@@ -54,6 +54,7 @@ const telegramBackup = require('./telegramBackup');
 const telegramArchive = require('./telegramArchive');
 const routerInternet = require('./routerInternet');
 const wakeOnLan = require('./wakeOnLan');
+const labDisplay = require('./labDisplay');
 
 let storageAnalyticsRefresh = null;
 let gDriveInfoRefresh = null;
@@ -1561,6 +1562,7 @@ function setupIpc(mainWindowArg, getMainWindow, createAppWindow) {
     db.setSetting(key, value);
     if (key === 'installed_apps') {
       await mediaWidget.handleInstalledAppsChanged(value);
+      labDisplay.handleInstalledAppsChanged();
     }
     // If the bandwidth limit changed, immediately apply it to any running
     // backup or restore processes so the user doesn't have to restart them.
@@ -2344,6 +2346,31 @@ function setupIpc(mainWindowArg, getMainWindow, createAppWindow) {
     }
     return false;
   });
+
+  // LabDisplay API
+  ipcMain.handle('labdisplay:getState', async (_event, opts = {}) => labDisplay.getState(opts));
+  ipcMain.handle('labdisplay:applyTopology', async (_event, payload = {}) => labDisplay.applyTopology(payload));
+  ipcMain.handle('labdisplay:confirmTopology', async () => labDisplay.confirmTopology());
+  ipcMain.handle('labdisplay:revertTopology', async () => labDisplay.revertTopology());
+  ipcMain.handle('labdisplay:applyCombo', async (_event, payload = {}) => labDisplay.applyCombo(payload));
+  ipcMain.handle('labdisplay:saveProfile', async (_event, payload = {}) => labDisplay.saveProfile(payload));
+  ipcMain.handle('labdisplay:deleteProfile', async (_event, payload = {}) => labDisplay.deleteProfile(payload));
+  ipcMain.handle('labdisplay:applyProfile', async (_event, payload = {}) => labDisplay.applyProfile(payload));
+  ipcMain.handle('labdisplay:updateSettings', async (_event, { updates } = {}) => labDisplay.saveSettings(updates));
+  ipcMain.handle('labdisplay:setBrightness', async (_event, payload = {}) => labDisplay.setBrightness(payload));
+  ipcMain.handle('labdisplay:setContrast', async (_event, payload = {}) => labDisplay.setContrast(payload));
+  ipcMain.handle('labdisplay:setInputSource', async (_event, payload = {}) => labDisplay.setInputSource(payload));
+  ipcMain.handle('labdisplay:setGamma', async (_event, payload = {}) => labDisplay.setGamma(payload));
+  ipcMain.handle('labdisplay:setAwake', async (_event, payload = {}) => labDisplay.setAwake(payload));
+  ipcMain.handle('labdisplay:identify', async () => labDisplay.identifyMonitors());
+  ipcMain.handle('labdisplay:gatherWindows', async () => labDisplay.gatherWindows());
+  ipcMain.handle('labdisplay:snapshotWindows', async () => labDisplay.snapshotWindows());
+  ipcMain.handle('labdisplay:restoreWindows', async () => labDisplay.restoreWindows());
+  ipcMain.handle('labdisplay:toggleTopmost', async () => labDisplay.toggleTopmost());
+  ipcMain.handle('labdisplay:startColorPicker', async () => labDisplay.startColorPicker());
+  ipcMain.handle('labdisplay:getColorPickerScreen', async (event) => labDisplay.getColorPickerScreen(event.sender));
+  ipcMain.handle('labdisplay:completeColorPicker', async (_event, payload = {}) => labDisplay.completeColorPicker(payload));
+  ipcMain.handle('labdisplay:cancelColorPicker', async () => { labDisplay.closeColorPickerOverlays(); return true; });
 
   // Wire up backup engine events to Electron main window webContents
   backupWorker.on('backup:start', () => {

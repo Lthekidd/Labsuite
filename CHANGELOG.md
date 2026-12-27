@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.10.55 - 2026-12-27
+
+### LabDisplay Mini App (Multi-Monitor Manager & PowerToys Display Utilities)
+
+- **Multi-Monitor Topology & Subset Switcher**:
+  - Added **LabDisplay** to App Hub with native Windows CCD (`QueryDisplayConfig` / `SetDisplayConfig`) support for both active and currently disabled/disconnected monitors.
+  - One-click **Instant Monitor Combinations** (e.g., all 3 monitors, 1+2, 1+3, 2+3, or solo display) plus an interactive drag-and-snap 2D topology canvas, per-monitor ON/OFF power toggles, primary monitor switching, and 90° rotation.
+  - **Saved Profiles, Global Hotkeys & Tray Menu**: Save monitor layouts with optional global hotkeys, window-position memory, and quick switching from the LabSuite system tray submenu.
+  - **15-Second Auto-Revert Safety Guard**: Automatically restores the previous display topology if changes are not confirmed within 15 seconds.
+- **Deep Panel Telemetry & Mode Matrix**:
+  - Displays GPU adapter, output connector, decoded EDID metadata (manufacturer, model, serial, manufacture date, physical dimensions, PPI, native resolution), HDR & wide-color status, SDR white level, DPI scaling, and full supported resolution/refresh-rate mode matrix.
+- **DDC/CI Hardware Brightness, Contrast, Input Source & Software Gamma**:
+  - Physical monitor brightness, contrast, and input-source (`VCP 0x60`) controls with Sync All slider, plus per-monitor software luminance, blue-light warmth, and gamma curve adjustments.
+- **PowerToys-Style Zero-Overhead Utilities**:
+  - **Awake** (indefinite or timed screen/system keep-awake via Electron `powerSaveBlocker`), **Always-on-Top** window toggle hotkey, on-demand zoomed **Pixel Color Picker**, **Identify Monitors**, and **Gather/Snapshot/Restore Windows**.
+  - Zero background polling loops or hooks—runs native helper commands on demand with no FPS impact in games.
+
 ## 2.10.54 - 2026-11-16
 
 ### Automatic Storage Retention Policy, 2-Revision Cap & Storage Warning Triggers
