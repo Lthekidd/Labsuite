@@ -288,6 +288,7 @@ const INVOKE_CHANNELS = new Set([
   'labdisplay:saveHomeLayout',
   'labdisplay:restoreHomeLayout',
   'labdisplay:renumberMonitors',
+  'labdisplay:setMonitorLabel',
   'labdisplay:saveZoneLayout',
   'labdisplay:getWindows',
   'labdisplay:snapZones',

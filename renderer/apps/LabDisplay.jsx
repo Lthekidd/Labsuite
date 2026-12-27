@@ -15,6 +15,8 @@ import { Layout } from '@phosphor-icons/react/Layout';
 import { Lightning } from '@phosphor-icons/react/Lightning';
 import { Monitor } from '@phosphor-icons/react/Monitor';
 import { Moon } from '@phosphor-icons/react/Moon';
+import { Mouse } from '@phosphor-icons/react/Mouse';
+import { PencilSimple } from '@phosphor-icons/react/PencilSimple';
 import { Plus } from '@phosphor-icons/react/Plus';
 import { Power } from '@phosphor-icons/react/Power';
 import { PushPin } from '@phosphor-icons/react/PushPin';
@@ -126,6 +128,11 @@ function formatDurationMs(ms) {
   return `${s}s`;
 }
 
+function getMonitorDisplayName(mon) {
+  const custom = String(mon?.customLabel || '').trim();
+  return custom || mon?.friendlyName || 'Display';
+}
+
 function buildQuickCombos(displays) {
   if (!Array.isArray(displays) || displays.length < 2 || displays.length > 4) return [];
   const combos = [];
@@ -141,14 +148,19 @@ function buildQuickCombos(displays) {
   combos.sort((a, b) => b.length - a.length);
   return combos.map(items => {
     const nums = items.map(d => d.displayNumber).join(' + ');
+    const anyLabeled = items.some(d => Boolean(String(d.customLabel || '').trim()));
     const label = items.length === n
       ? `All ${n} (${nums})`
       : items.length === 1
-        ? `Display ${items[0].displayNumber} Only`
-        : `Displays ${nums}`;
+        ? (items[0].customLabel ? `#${items[0].displayNumber} ${items[0].customLabel} Only` : `Display ${items[0].displayNumber} Only`)
+        : anyLabeled
+          ? items.map(d => (d.customLabel ? `${d.displayNumber}·${d.customLabel}` : `${d.displayNumber}`)).join(' + ')
+          : `Displays ${nums}`;
+    const tooltip = items.map(d => `#${d.displayNumber} ${getMonitorDisplayName(d)}`).join(' + ');
     return {
       id: items.map(d => d.key).join('|'),
       label,
+      tooltip,
       keys: items.map(d => d.key),
       count: items.length
     };
@@ -164,6 +176,8 @@ function buildDraftFromDisplays(displays) {
       key: d.key,
       displayNumber: d.displayNumber,
       friendlyName: d.friendlyName,
+      customLabel: d.customLabel || '',
+      displayLabel: d.displayLabel || d.customLabel || d.friendlyName,
       outputTechnology: d.outputTechnology,
       enabled: Boolean(d.active),
       isPrimary: Boolean(d.isPrimary),
@@ -235,6 +249,8 @@ export default function LabDisplay({ active = true }) {
   const [gammaDrafts, setGammaDrafts] = useState({});
   const [openWindows, setOpenWindows] = useState([]);
   const [activeZoneIdx, setActiveZoneIdx] = useState(0);
+  const [editingLabelKey, setEditingLabelKey] = useState('');
+  const [editingLabelValue, setEditingLabelValue] = useState('');
   const sliderTimersRef = useRef({});
 
   const showNotice = useCallback((msg) => {
@@ -304,6 +320,10 @@ export default function LabDisplay({ active = true }) {
       }
       if (payload?.hardwareDisplayEvent || payload?.topologyChanged || payload?.reverted || payload?.confirmed) {
         refreshState({ force: true });
+      } else if (payload?.labelChanged) {
+        ipcRenderer?.invoke('labdisplay:getState', { refresh: false }).then(next => {
+          if (next) syncLocalFromState(next, false);
+        }).catch(() => {});
       } else {
         setState(prev => prev ? {
           ...prev,
@@ -778,6 +798,33 @@ export default function LabDisplay({ active = true }) {
     }
   };
 
+  const startEditingLabel = (mon) => {
+    if (!mon?.key) return;
+    setEditingLabelKey(mon.key);
+    setEditingLabelValue(mon.customLabel || '');
+  };
+
+  const handleSaveMonitorLabel = async (key, nextLabel) => {
+    try {
+      setError('');
+      const clean = String(nextLabel || '').trim();
+      const nextState = await ipcRenderer?.invoke('labdisplay:setMonitorLabel', { key, label: clean });
+      if (nextState) {
+        syncLocalFromState(nextState, false);
+        const byKey = new Map((nextState.displays || []).map(d => [d.key, d]));
+        setDraft(prev => prev.map(m => {
+          const updated = byKey.get(m.key);
+          return updated ? { ...m, customLabel: updated.customLabel || '', displayLabel: getMonitorDisplayName(updated) } : m;
+        }));
+      }
+      setEditingLabelKey('');
+      setEditingLabelValue('');
+      showNotice(clean ? `Labeled monitor as "${clean}".` : 'Cleared custom monitor label.');
+    } catch (err) {
+      setError(err.message || 'Failed to save monitor label.');
+    }
+  };
+
   if (loading && !state) {
     return (
       <div style={{ padding: '40px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -1151,10 +1198,10 @@ export default function LabDisplay({ active = true }) {
                         {mon.isPrimary && <Crown size={14} weight="fill" color="#fbbf24" title="Primary Monitor" />}
                       </div>
                       <div style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--text-secondary)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {mon.friendlyName}
+                        {getMonitorDisplayName(mon)}
                       </div>
-                      <div style={{ fontSize: '9.5px', color: 'var(--text-muted)' }}>
-                        {mon.width}×{mon.height} · {Math.round(mon.refreshHz || 60)}Hz
+                      <div style={{ fontSize: '9.5px', color: 'var(--text-muted)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {mon.customLabel ? `${mon.friendlyName} · ` : ''}{mon.width}×{mon.height} · {Math.round(mon.refreshHz || 60)}Hz
                       </div>
                     </div>
                   );
@@ -1187,7 +1234,7 @@ export default function LabDisplay({ active = true }) {
                         gap: '6px'
                       }}
                     >
-                      <Power size={13} /> Turn On #{mon.displayNumber} ({mon.friendlyName})
+                      <Power size={13} /> Turn On #{mon.displayNumber} ({getMonitorDisplayName(mon)})
                     </button>
                   ))}
                 </div>
@@ -1225,12 +1272,109 @@ export default function LabDisplay({ active = true }) {
                           }}>
                             {mon.displayNumber}
                           </span>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: '13px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                              {mon.friendlyName}
-                            </div>
-                            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                              {mon.outputTechnology} · {mon.width}×{mon.height} @ {Math.round(mon.refreshHz || 60)}Hz
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            {editingLabelKey === mon.key ? (
+                              <form
+                                onClick={e => e.stopPropagation()}
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  handleSaveMonitorLabel(mon.key, editingLabelValue);
+                                }}
+                                style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '2px' }}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  maxLength={48}
+                                  value={editingLabelValue}
+                                  onChange={e => setEditingLabelValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      e.stopPropagation();
+                                      setEditingLabelKey('');
+                                      setEditingLabelValue('');
+                                    }
+                                  }}
+                                  placeholder={`Label (e.g. Vertical) or blank for ${mon.friendlyName}`}
+                                  style={{
+                                    width: '100%',
+                                    minWidth: 0,
+                                    height: '24px',
+                                    padding: '0 7px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--accent-primary)',
+                                    background: 'rgba(0,0,0,0.4)',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '12px',
+                                    fontWeight: 600
+                                  }}
+                                />
+                                <button
+                                  type="submit"
+                                  title="Save label (leave empty to reset)"
+                                  style={{
+                                    height: '24px',
+                                    width: '24px',
+                                    flexShrink: 0,
+                                    borderRadius: '6px',
+                                    border: '1px solid rgba(16,185,129,0.45)',
+                                    background: 'rgba(16,185,129,0.16)',
+                                    color: '#34d399',
+                                    cursor: 'pointer',
+                                    display: 'grid',
+                                    placeItems: 'center'
+                                  }}
+                                >
+                                  <Check size={12} weight="bold" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setEditingLabelKey(''); setEditingLabelValue(''); }}
+                                  title="Cancel"
+                                  style={{
+                                    height: '24px',
+                                    width: '24px',
+                                    flexShrink: 0,
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--border-color)',
+                                    background: 'rgba(255,255,255,0.05)',
+                                    color: 'var(--text-muted)',
+                                    cursor: 'pointer',
+                                    display: 'grid',
+                                    placeItems: 'center'
+                                  }}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </form>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                                <div style={{ fontSize: '13px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {getMonitorDisplayName(mon)}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); startEditingLabel(mon); }}
+                                  title={mon.customLabel ? `Rename "${mon.customLabel}" (${mon.friendlyName})` : `Give "${mon.friendlyName}" a custom label`}
+                                  style={{
+                                    width: '20px',
+                                    height: '20px',
+                                    flexShrink: 0,
+                                    borderRadius: '5px',
+                                    border: '1px solid transparent',
+                                    background: 'transparent',
+                                    color: 'var(--text-muted)',
+                                    cursor: 'pointer',
+                                    display: 'grid',
+                                    placeItems: 'center'
+                                  }}
+                                >
+                                  <PencilSimple size={12} />
+                                </button>
+                              </div>
+                            )}
+                            <div style={{ fontSize: '11px', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {mon.customLabel ? `${mon.friendlyName} · ` : ''}{mon.outputTechnology} · {mon.width}×{mon.height} @ {Math.round(mon.refreshHz || 60)}Hz
                             </div>
                           </div>
                         </div>
@@ -1337,6 +1481,7 @@ export default function LabDisplay({ active = true }) {
                         type="button"
                         disabled={busy || isCurrent}
                         onClick={() => handleApplyCombo(combo)}
+                        title={combo.tooltip}
                         style={{
                           height: '36px',
                           padding: '0 14px',
@@ -1557,7 +1702,7 @@ export default function LabDisplay({ active = true }) {
                         style={pillBtnStyle(mon?.key === d.key)}
                       >
                         <Monitor size={14} />
-                        #{d.displayNumber} {d.friendlyName}
+                        #{d.displayNumber} {getMonitorDisplayName(d)}
                         {hasLayout && <span style={{ fontSize: '10px', color: '#34d399' }}>●</span>}
                       </button>
                     );
@@ -1593,7 +1738,7 @@ export default function LabDisplay({ active = true }) {
                   <div style={cardStyle}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                       <div>
-                        <div style={{ fontSize: '15px', fontWeight: 800 }}>Monitor #{mon.displayNumber} Zone Template</div>
+                        <div style={{ fontSize: '15px', fontWeight: 800 }}>Monitor #{mon.displayNumber}{mon.customLabel ? ` (${mon.customLabel})` : ''} Zone Template</div>
                         <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                           Remembered per monitor ({mon.bounds?.width}×{mon.bounds?.height}{isPortraitMon ? ' Portrait' : ''}).
                         </div>
@@ -1844,7 +1989,7 @@ export default function LabDisplay({ active = true }) {
                   style={pillBtnStyle(selectedDisplay?.key === d.key)}
                 >
                   <Monitor size={14} />
-                  #{d.displayNumber} {d.friendlyName}
+                  #{d.displayNumber} {getMonitorDisplayName(d)}
                   {!d.active && <span style={{ opacity: 0.65 }}>(Off)</span>}
                 </button>
               ))}
@@ -1858,7 +2003,8 @@ export default function LabDisplay({ active = true }) {
                     <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '10px' }}>
                       Panel & EDID Identity
                     </div>
-                    <InfoRow label="Friendly Name" value={selectedDisplay.friendlyName} />
+                    <InfoRow label="Custom Label" value={selectedDisplay.customLabel || '— (Not set)'} />
+                    <InfoRow label="Hardware Name" value={selectedDisplay.friendlyName} />
                     <InfoRow label="Manufacturer" value={PNP_BRANDS[selectedDisplay.edid?.manufacturerId] ? `${PNP_BRANDS[selectedDisplay.edid.manufacturerId]} (${selectedDisplay.edid.manufacturerId})` : (selectedDisplay.edid?.manufacturerId || '—')} />
                     <InfoRow label="Model / Code" value={selectedDisplay.edid?.monitorName || selectedDisplay.edid?.productCode || '—'} />
                     <InfoRow label="Serial Number" value={selectedDisplay.edid?.serialNumber || '—'} />
@@ -2085,9 +2231,9 @@ export default function LabDisplay({ active = true }) {
                   <div key={d.key} style={cardStyle}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                       <div>
-                        <div style={{ fontSize: '14px', fontWeight: 800 }}>#{d.displayNumber} {d.friendlyName}</div>
+                        <div style={{ fontSize: '14px', fontWeight: 800 }}>#{d.displayNumber} {getMonitorDisplayName(d)}</div>
                         <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                          {d.ddc?.supported ? `Hardware ${d.ddc.sourceType.toUpperCase()} supported` : 'Software Gamma/Warmth available'}
+                          {d.customLabel ? `${d.friendlyName} · ` : ''}{d.ddc?.supported ? `Hardware ${d.ddc.sourceType.toUpperCase()} supported` : 'Software Gamma/Warmth available'}
                         </div>
                       </div>
                       <button

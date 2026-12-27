@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.61 - 2026-12-28
+
+### LabDisplay: Custom Monitor Labels
+- Added persistent per-monitor custom labels (`labdisplay:setMonitorLabel` stored in `labdisplay_monitor_memory` by hardware key), surviving monitor OFF/ON toggles, subset switching, and `# Left → Right` renumbering.
+- Added an inline rename button (`PencilSimple`) on each monitor card in **Topology & Profiles**; leave blank to revert to the hardware EDID/Windows name while keeping the hardware model visible underneath.
+- Displayed custom labels everywhere monitors appear: visual arrangement canvas, **Turn On** chips for disconnected monitors, **Instant Monitor Combinations** buttons (`#3 Gaming Only`, `1·Vertical + 3·Gaming`), **Zone Layouts**, **Inspector & Modes**, **Brightness & Color**, and the on-screen **Identify** overlay.
+
 ## 2.10.60 - 2026-12-28
 
 ### LabDisplay: Reliable Turn-On Wake-Up & Pinned Alerts

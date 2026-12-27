@@ -2356,6 +2356,7 @@ function setupIpc(mainWindowArg, getMainWindow, createAppWindow) {
   ipcMain.handle('labdisplay:saveHomeLayout', async (_event, payload = {}) => labDisplay.saveHomeLayout(payload));
   ipcMain.handle('labdisplay:restoreHomeLayout', async () => labDisplay.restoreHomeLayout());
   ipcMain.handle('labdisplay:renumberMonitors', async () => labDisplay.renumberMonitorsLeftToRight());
+  ipcMain.handle('labdisplay:setMonitorLabel', async (_event, payload = {}) => labDisplay.setMonitorLabel(payload));
   ipcMain.handle('labdisplay:saveZoneLayout', async (_event, payload = {}) => labDisplay.saveZoneLayout(payload));
   ipcMain.handle('labdisplay:getWindows', async () => labDisplay.getWindowsList());
   ipcMain.handle('labdisplay:snapZones', async (_event, payload = {}) => labDisplay.snapZones(payload));

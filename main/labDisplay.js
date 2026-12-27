@@ -179,7 +179,8 @@ function broadcastStateChanged(extra = {}) {
     recentColors: [...recentColors],
     ...extra
   };
-  for (const win of BrowserWindow.getAllWindows()) {
+  const wins = typeof BrowserWindow?.getAllWindows === 'function' ? BrowserWindow.getAllWindows() : [];
+  for (const win of wins) {
     if (!win.isDestroyed() && !win.isLabDisplayIdentify && !win.isLabDisplayPicker && win.webContents && !win.webContents.isDestroyed()) {
       win.webContents.send('labdisplay:stateChanged', payload);
     }
@@ -188,7 +189,7 @@ function broadcastStateChanged(extra = {}) {
 
 function resolveHelperCandidates() {
   return [
-    app.isPackaged && process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'LabDisplayHelper.exe') : null,
+    app?.isPackaged && process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'LabDisplayHelper.exe') : null,
     path.join(__dirname, '../bin/LabDisplayHelper.exe'),
     path.join(process.cwd(), 'bin', 'LabDisplayHelper.exe')
   ].filter(Boolean);
@@ -385,9 +386,14 @@ function extractMonitorConfigFromDisplay(d) {
   };
 }
 
+function normalizeMonitorLabel(label) {
+  return String(label || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 48);
+}
+
 /**
  * Keeps stable monitor slot numbers (1, 2, 3...) across ON/OFF switches,
  * persists each monitor's high-refresh/rotation/geometry memory,
+ * preserves per-monitor custom user labels,
  * and seeds the All-Monitors Home Layout when all connected monitors are active.
  */
 function syncMemoryAndEnrichDisplays(rawDisplays, { updateHomeIfAllActive = false } = {}) {
@@ -438,6 +444,9 @@ function syncMemoryAndEnrichDisplays(rawDisplays, { updateHomeIfAllActive = fals
     const slot = memory[d.key]?.slotNumber || d.displayNumber || 1;
     d.windowsDisplayNumber = d.displayNumber;
     d.displayNumber = slot;
+    const savedLabel = normalizeMonitorLabel(memory[d.key]?.customLabel || home[d.key]?.customLabel || '');
+    d.customLabel = savedLabel;
+    d.displayLabel = savedLabel || d.friendlyName || 'Display';
 
     if (d.active) {
       const prev = memory[d.key] || {};
@@ -917,6 +926,36 @@ async function renumberMonitorsLeftToRight() {
   return getState({ refresh: true });
 }
 
+async function setMonitorLabel({ key, label = '' } = {}) {
+  const monitorKey = String(key || '').trim();
+  if (!monitorKey) {
+    throw new Error('Monitor key is required.');
+  }
+
+  const cleanLabel = normalizeMonitorLabel(label);
+  const memory = getMonitorMemory();
+  const prev = memory[monitorKey] || {};
+  if (cleanLabel) {
+    memory[monitorKey] = { ...prev, key: monitorKey, customLabel: cleanLabel };
+  } else {
+    const nextEntry = { ...prev };
+    delete nextEntry.customLabel;
+    memory[monitorKey] = nextEntry;
+  }
+  saveMonitorMemory(memory);
+
+  if (cachedInspect && Array.isArray(cachedInspect.displays)) {
+    cachedInspect.displays = syncMemoryAndEnrichDisplays(cachedInspect.displays, { updateHomeIfAllActive: false });
+    const state = buildPublicState(cachedInspect);
+    broadcastStateChanged({ labelChanged: true });
+    return state;
+  }
+
+  const state = await getState({ refresh: true });
+  broadcastStateChanged({ labelChanged: true });
+  return state;
+}
+
 // ── Profiles ──────────────────────────────────────────────────────────────────
 
 async function saveProfile({ id, name, hotkey = '', restoreWindows = false, captureWindows = true, monitors = null } = {}) {
@@ -1269,8 +1308,11 @@ async function identifyMonitors() {
     ) || infoDisplays[index];
 
     const num = matched?.displayNumber || (index + 1);
-    const label = matched?.friendlyName || `Display ${num}`;
-    const resLabel = matched?.bounds ? `${matched.bounds.width}×${matched.bounds.height} @ ${Math.round(matched.refreshRateHz || 60)}Hz` : `${disp.size.width}×${disp.size.height}`;
+    const label = matched?.customLabel || matched?.friendlyName || `Display ${num}`;
+    const hwHint = (matched?.customLabel && matched?.friendlyName && matched.customLabel !== matched.friendlyName)
+      ? `${matched.friendlyName} · `
+      : '';
+    const resLabel = matched?.bounds ? `${hwHint}${matched.bounds.width}×${matched.bounds.height} @ ${Math.round(matched.refreshRateHz || 60)}Hz` : `${disp.size.width}×${disp.size.height}`;
 
     const badgeWin = new BrowserWindow({
       x: Math.round(disp.bounds.x + disp.bounds.width / 2 - 115),
@@ -1578,6 +1620,7 @@ module.exports = {
   saveHomeLayout,
   restoreHomeLayout,
   renumberMonitorsLeftToRight,
+  setMonitorLabel,
   saveZoneLayout,
   getWindowsList,
   snapZones,
@@ -1600,6 +1643,7 @@ module.exports = {
   closeColorPickerOverlays,
   _internal: {
     buildOrderedComboPayload,
-    computeZonePixelRects
+    computeZonePixelRects,
+    syncMemoryAndEnrichDisplays
   }
 };

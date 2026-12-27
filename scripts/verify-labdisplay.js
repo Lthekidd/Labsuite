@@ -55,6 +55,7 @@ async function main() {
     'labdisplay:saveHomeLayout',
     'labdisplay:restoreHomeLayout',
     'labdisplay:renumberMonitors',
+    'labdisplay:setMonitorLabel',
     'labdisplay:saveZoneLayout',
     'labdisplay:getWindows',
     'labdisplay:snapZones',
@@ -131,7 +132,35 @@ async function main() {
   const vZones = labDisplay._internal.computeZonePixelRects({ x: -1440, y: -1319, width: 1440, height: 2560 }, 'rows-3', 8);
   assert.strictEqual(vZones.length, 3, 'rows-3 template must generate 3 vertical stacked zones');
   assert.ok(vZones[0].y < vZones[1].y && vZones[1].y < vZones[2].y, 'Vertical zones must stack top-to-bottom');
-  console.log('[PASS] Safety, 3-monitor combo memory (240Hz/90deg/order), and FancyZones layout math verified');
+
+  // Test custom monitor label persistence across OFF/ON & enrichment
+  const db = require('../main/database');
+  const prevMem = db.getSetting('labdisplay_monitor_memory');
+  const prevHome = db.getSetting('labdisplay_home_layout');
+  try {
+    await labDisplay.setMonitorLabel({ key: 'dp-left', label: '  Left Vertical\n ' });
+    await labDisplay.setMonitorLabel({ key: 'dp-mid', label: 'Main 240Hz' });
+    const enriched = labDisplay._internal.syncMemoryAndEnrichDisplays([
+      { ...mon1, friendlyName: 'HP 27xq', active: false },
+      { ...mon2, friendlyName: 'LC27RG50', active: true },
+      { ...mon3, friendlyName: 'Q27G42ZE', active: true }
+    ]);
+    const eLeft = enriched.find(d => d.key === 'dp-left');
+    const eMid = enriched.find(d => d.key === 'dp-mid');
+    assert.strictEqual(eLeft.customLabel, 'Left Vertical', 'Custom label must attach to inactive monitor');
+    assert.strictEqual(eLeft.displayLabel, 'Left Vertical', 'displayLabel must prefer custom label');
+    assert.strictEqual(eLeft.friendlyName, 'HP 27xq', 'Hardware friendlyName must stay intact');
+    assert.strictEqual(eMid.customLabel, 'Main 240Hz', 'Custom label must attach to active monitor');
+
+    await labDisplay.setMonitorLabel({ key: 'dp-left', label: '' });
+    const cleared = labDisplay._internal.syncMemoryAndEnrichDisplays([{ ...mon1, friendlyName: 'HP 27xq', active: false }]);
+    assert.strictEqual(cleared[0].customLabel, '', 'Blank label must clear customLabel');
+    assert.strictEqual(cleared[0].displayLabel, 'HP 27xq', 'displayLabel must fall back to hardware friendlyName');
+  } finally {
+    db.setSetting('labdisplay_monitor_memory', prevMem || '{}');
+    db.setSetting('labdisplay_home_layout', prevHome || '{}');
+  }
+  console.log('[PASS] Safety, 3-monitor combo memory (240Hz/90deg/order), custom monitor labels, and FancyZones layout math verified');
 
   console.log('LabDisplay verification suite passed!');
 }
