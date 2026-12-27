@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   confirmSavedProfiles: false,
   autoRestoreWindows: true,
   autoSnapZonesOnSwitch: false,
+  shiftDragZones: true,
   alwaysOnTopHotkey: '',
   colorPickerHotkey: '',
   zoneLayoutHotkey: ''
@@ -158,6 +159,8 @@ let colorPickerWindows = [];
 let registeredHotkeys = [];
 let displayEventDebounce = null;
 let gammaStates = {};
+let zoneWatcherProcess = null;
+let zoneWatcherSyncPromise = null;
 
 function isSupported() {
   return process.platform === 'win32';
@@ -301,6 +304,9 @@ function getSettings() {
       autoSnapZonesOnSwitch: typeof raw.autoSnapZonesOnSwitch === 'boolean'
         ? raw.autoSnapZonesOnSwitch
         : DEFAULT_SETTINGS.autoSnapZonesOnSwitch,
+      shiftDragZones: typeof raw.shiftDragZones === 'boolean'
+        ? raw.shiftDragZones
+        : DEFAULT_SETTINGS.shiftDragZones,
       alwaysOnTopHotkey: typeof raw.alwaysOnTopHotkey === 'string' ? raw.alwaysOnTopHotkey.trim() : '',
       colorPickerHotkey: typeof raw.colorPickerHotkey === 'string' ? raw.colorPickerHotkey.trim() : '',
       zoneLayoutHotkey: typeof raw.zoneLayoutHotkey === 'string' ? raw.zoneLayoutHotkey.trim() : ''
@@ -318,12 +324,14 @@ function saveSettings(updates = {}) {
   next.confirmSavedProfiles = Boolean(next.confirmSavedProfiles);
   next.autoRestoreWindows = Boolean(next.autoRestoreWindows);
   next.autoSnapZonesOnSwitch = Boolean(next.autoSnapZonesOnSwitch);
+  next.shiftDragZones = Boolean(next.shiftDragZones);
   next.alwaysOnTopHotkey = String(next.alwaysOnTopHotkey || '').trim();
   next.colorPickerHotkey = String(next.colorPickerHotkey || '').trim();
   next.zoneLayoutHotkey = String(next.zoneLayoutHotkey || '').trim();
 
   db.setSetting('labdisplay_settings', JSON.stringify(next));
   syncGlobalShortcuts();
+  syncZoneWatcher().catch(() => {});
   return next;
 }
 
@@ -611,6 +619,7 @@ async function confirmTopology() {
   cachedInspect = res;
   const state = buildPublicState(cachedInspect);
   broadcastStateChanged({ confirmed: true });
+  syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
   return state;
 }
 
@@ -629,6 +638,7 @@ async function revertTopology() {
   }
   const state = buildPublicState(cachedInspect);
   broadcastStateChanged({ reverted: true });
+  syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
   if (typeof trayUpdater === 'function') {
     try { trayUpdater(); } catch (_) {}
   }
@@ -720,6 +730,7 @@ async function applyTopology({ monitors, requireConfirm = true, windowsToRestore
 
   const state = buildPublicState(cachedInspect);
   broadcastStateChanged({ topologyChanged: true });
+  syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
   if (typeof trayUpdater === 'function') {
     try { trayUpdater(); } catch (_) {}
   }
@@ -948,11 +959,13 @@ async function setMonitorLabel({ key, label = '' } = {}) {
     cachedInspect.displays = syncMemoryAndEnrichDisplays(cachedInspect.displays, { updateHomeIfAllActive: false });
     const state = buildPublicState(cachedInspect);
     broadcastStateChanged({ labelChanged: true });
+    syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
     return state;
   }
 
   const state = await getState({ refresh: true });
   broadcastStateChanged({ labelChanged: true });
+  syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
   return state;
 }
 
@@ -1088,6 +1101,7 @@ async function saveZoneLayout({ monitorKey, templateId, gapPx = 8, assignments =
   saveZoneLayoutsMap(layouts);
   const state = await getState({ refresh: false });
   broadcastStateChanged();
+  syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
   return state;
 }
 
@@ -1548,6 +1562,103 @@ function syncGlobalShortcuts() {
   }
 }
 
+// ── Shift + Drag FancyZones Background Watcher (WinEventHook, 0% Idle CPU) ──
+
+function buildZoneWatcherPayload(displays) {
+  const zoneLayouts = getZoneLayouts();
+  const monitors = [];
+  for (const disp of (displays || [])) {
+    if (!disp || !disp.active || !disp.bounds) continue;
+    const cfg = zoneLayouts[disp.key];
+    if (cfg && cfg.templateId === 'none') continue;
+    const isPortrait = (disp.bounds.height || 0) > (disp.bounds.width || 0);
+    const templateId = (cfg && cfg.templateId) ? cfg.templateId : (isPortrait ? 'rows-2' : 'cols-2');
+    const tpl = ZONE_TEMPLATES.find(t => t.id === templateId);
+    const gapPx = cfg?.gapPx ?? 8;
+    const zones = computeZonePixelRects(disp.workArea || disp.bounds, templateId, gapPx);
+    if (!zones || zones.length === 0) continue;
+
+    monitors.push({
+      key: disp.key,
+      displayNumber: disp.displayNumber || 1,
+      displayLabel: disp.customLabel || disp.friendlyName || 'Display',
+      templateId,
+      templateName: tpl?.name || templateId,
+      bounds: disp.bounds,
+      zones
+    });
+  }
+  return { monitors };
+}
+
+function stopZoneWatcher() {
+  const proc = zoneWatcherProcess;
+  zoneWatcherProcess = null;
+  if (!proc) return;
+  try { proc.stdin?.end(); } catch (_) {}
+  try { proc.kill(); } catch (_) {}
+}
+
+async function syncZoneWatcher({ inspectResult = null } = {}) {
+  const runSync = async () => {
+    const canRun = isSupported() &&
+      typeof app?.isReady === 'function' &&
+      app.isReady() &&
+      isLabDisplayInstalled() &&
+      Boolean(getSettings().shiftDragZones);
+
+    if (!canRun) {
+      stopZoneWatcher();
+      return;
+    }
+
+    let targetInspect = inspectResult || cachedInspect;
+    if (!targetInspect || !Array.isArray(targetInspect.displays)) {
+      const res = await runHelper(['inspect']);
+      res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: false });
+      cachedInspect = res;
+      targetInspect = res;
+    }
+
+    const payload = buildZoneWatcherPayload(targetInspect.displays);
+    const line = `${JSON.stringify(payload)}\n`;
+
+    if (zoneWatcherProcess && !zoneWatcherProcess.killed && zoneWatcherProcess.stdin && !zoneWatcherProcess.stdin.destroyed) {
+      zoneWatcherProcess.stdin.write(line, 'utf8');
+      return;
+    }
+
+    const exePath = await ensureHelperExecutable();
+    const child = spawn(exePath, ['zone-watcher'], {
+      windowsHide: true,
+      stdio: ['pipe', 'ignore', 'pipe']
+    });
+    zoneWatcherProcess = child;
+
+    child.on('exit', () => {
+      if (zoneWatcherProcess === child) {
+        zoneWatcherProcess = null;
+      }
+    });
+    child.on('error', () => {
+      if (zoneWatcherProcess === child) {
+        zoneWatcherProcess = null;
+      }
+    });
+    child.stderr?.on('data', () => {});
+    child.stdin.write(line, 'utf8');
+  };
+
+  if (zoneWatcherSyncPromise) {
+    zoneWatcherSyncPromise = zoneWatcherSyncPromise.then(runSync, runSync);
+    return zoneWatcherSyncPromise;
+  }
+  zoneWatcherSyncPromise = runSync().finally(() => {
+    zoneWatcherSyncPromise = null;
+  });
+  return zoneWatcherSyncPromise;
+}
+
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 
 function handleInstalledAppsChanged() {
@@ -1557,6 +1668,9 @@ function handleInstalledAppsChanged() {
     clearPendingRevert();
     closeIdentifyOverlays();
     closeColorPickerOverlays();
+    stopZoneWatcher();
+  } else {
+    syncZoneWatcher().catch(() => {});
   }
   if (typeof trayUpdater === 'function') {
     try { trayUpdater(); } catch (_) {}
@@ -1575,6 +1689,7 @@ function init(getMainWin, updateTrayFn) {
     displayEventDebounce = setTimeout(() => {
       displayEventDebounce = null;
       broadcastStateChanged({ hardwareDisplayEvent: true });
+      syncZoneWatcher().catch(() => {});
       if (typeof trayUpdater === 'function') {
         try { trayUpdater(); } catch (_) {}
       }
@@ -1587,6 +1702,10 @@ function init(getMainWin, updateTrayFn) {
   screen.on('display-metrics-changed', handleDisplayEvent);
 
   syncGlobalShortcuts();
+  const bootTimer = setTimeout(() => {
+    syncZoneWatcher().catch(() => {});
+  }, 1200);
+  bootTimer.unref?.();
   console.log('LabDisplay initialized (Zero Idle Overhead).');
 }
 
@@ -1596,6 +1715,7 @@ function cleanup() {
   setAwake({ mode: 'off' });
   closeIdentifyOverlays();
   closeColorPickerOverlays();
+  stopZoneWatcher();
   if (displayEventDebounce) {
     clearTimeout(displayEventDebounce);
     displayEventDebounce = null;
@@ -1644,6 +1764,7 @@ module.exports = {
   _internal: {
     buildOrderedComboPayload,
     computeZonePixelRects,
-    syncMemoryAndEnrichDisplays
+    syncMemoryAndEnrichDisplays,
+    buildZoneWatcherPayload
   }
 };

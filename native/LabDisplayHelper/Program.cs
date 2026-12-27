@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -547,6 +552,9 @@ namespace LabDisplayHelper
                     case "cursor-pixel":
                         result = HandleCursorPixel();
                         break;
+                    case "zone-watcher":
+                        RunZoneWatcher();
+                        return;
                     default:
                         result = new Dictionary<string, object> { { "ok", false }, { "error", "Unknown command: " + command } };
                         break;
@@ -2168,17 +2176,9 @@ namespace LabDisplayHelper
                 int zw = Math.Max(160, Convert.ToInt32(req["width"]));
                 int zh = Math.Max(120, Convert.ToInt32(req["height"]));
 
-                var wp = new WINDOWPLACEMENT();
-                wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
-                if (GetWindowPlacement(hWnd, ref wp))
+                if (SnapHwndToRect(hWnd, zx, zy, zw, zh))
                 {
-                    wp.showCmd = 1; // SW_SHOWNORMAL so maximized/minimized windows snap into exact zone bounds
-                    wp.rcNormalPosition = new RECT { left = zx, top = zy, right = zx + zw, bottom = zy + zh };
-                    if (SetWindowPlacement(hWnd, ref wp))
-                    {
-                        SetWindowPos(hWnd, IntPtr.Zero, zx, zy, zw, zh, SWP_NOZORDER | SWP_NOACTIVATE);
-                        snappedCount++;
-                    }
+                    snappedCount++;
                 }
             }
 
@@ -2289,6 +2289,673 @@ namespace LabDisplayHelper
                 { "b", b },
                 { "hex", hex }
             };
+        }
+
+        // ── Native Shift + Drag FancyZones Overlay (0% Idle CPU) ───────────────
+
+        delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+        delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct WNDCLASSEX
+        {
+            public uint cbSize;
+            public uint style;
+            public IntPtr lpfnWndProc;
+            public int cbClsExtra;
+            public int cbWndExtra;
+            public IntPtr hInstance;
+            public IntPtr hIcon;
+            public IntPtr hCursor;
+            public IntPtr hbrBackground;
+            public string lpszMenuName;
+            public string lpszClassName;
+            public IntPtr hIconSm;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public UIntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public POINTL pt;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SIZE
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll")]
+        static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern ushort RegisterClassEx(ref WNDCLASSEX lpwcx);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateWindowEx(uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+
+        [DllImport("user32.dll")]
+        static extern bool DestroyWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+
+        [DllImport("user32.dll")]
+        static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
+
+        [DllImport("user32.dll")]
+        static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [DllImport("user32.dll")]
+        static extern bool TranslateMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        static extern bool PostThreadMessage(uint idThread, uint msg, UIntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll")]
+        static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("user32.dll")]
+        static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINTL pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINTL pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+
+        [DllImport("gdi32.dll")]
+        static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+        [DllImport("gdi32.dll")]
+        static extern bool DeleteObject(IntPtr hObject);
+
+        const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
+        const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+        const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+        const uint WS_POPUP = 0x80000000;
+        const uint WS_EX_LAYERED = 0x00080000;
+        const uint WS_EX_TRANSPARENT = 0x00000020;
+        const uint WS_EX_NOACTIVATE = 0x08000000;
+        const uint SWP_SHOWWINDOW = 0x0040;
+        const uint ULW_ALPHA = 0x00000002;
+        const int SW_HIDE = 0;
+        const int VK_SHIFT = 0x10;
+        const int VK_ESCAPE = 0x1B;
+        const uint WM_TIMER = 0x0113;
+        const uint WM_QUIT = 0x0012;
+        const uint WM_APP_RELOAD_ZONES = 0x8001;
+        static readonly UIntPtr TIMER_DRAG_POLL = new UIntPtr(101);
+
+        class WatcherZoneRect
+        {
+            public int Index;
+            public int X;
+            public int Y;
+            public int Width;
+            public int Height;
+        }
+
+        class WatcherMonitorConfig
+        {
+            public string Key;
+            public int DisplayNumber;
+            public string DisplayLabel;
+            public string TemplateName;
+            public int BoundsX;
+            public int BoundsY;
+            public int BoundsW;
+            public int BoundsH;
+            public List<WatcherZoneRect> Zones;
+        }
+
+        static readonly object _watcherLock = new object();
+        static List<WatcherMonitorConfig> _watcherMonitors = new List<WatcherMonitorConfig>();
+        static IntPtr _overlayHwnd = IntPtr.Zero;
+        static uint _watcherThreadId = 0;
+        static WinEventDelegate _winEventKeepAlive;
+        static WndProcDelegate _wndProcKeepAlive;
+
+        static IntPtr _dragHwnd = IntPtr.Zero;
+        static RECT _dragStartRect;
+        static bool _dragWasZoomed = false;
+        static bool _dragIsResize = false;
+        static bool _overlayVisible = false;
+        static int _drawnMonitorIdx = -1;
+        static int _drawnZoneIdx = -1;
+        static WatcherZoneRect _pendingSnapZone = null;
+
+        static bool SnapHwndToRect(IntPtr hWnd, int zx, int zy, int zw, int zh)
+        {
+            if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+            int w = Math.Max(160, zw);
+            int h = Math.Max(120, zh);
+
+            var wp = new WINDOWPLACEMENT();
+            wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+            if (GetWindowPlacement(hWnd, ref wp))
+            {
+                wp.showCmd = 1; // SW_SHOWNORMAL so maximized/minimized windows snap cleanly
+                wp.rcNormalPosition = new RECT { left = zx, top = zy, right = zx + w, bottom = zy + h };
+                if (!SetWindowPlacement(hWnd, ref wp)) return false;
+            }
+
+            if (!SetWindowPos(hWnd, IntPtr.Zero, zx, zy, w, h, SWP_NOZORDER | SWP_NOACTIVATE))
+            {
+                return false;
+            }
+
+            // Compensate for invisible Windows 10/11 DWM drop-shadow borders so adjacent zones sit flush
+            try
+            {
+                RECT winRc;
+                RECT extRc;
+                if (GetWindowRect(hWnd, out winRc) && DwmGetWindowAttribute(hWnd, 9, out extRc, Marshal.SizeOf(typeof(RECT))) == 0)
+                {
+                    int padLeft = extRc.left - winRc.left;
+                    int padTop = extRc.top - winRc.top;
+                    int padRight = winRc.right - extRc.right;
+                    int padBottom = winRc.bottom - extRc.bottom;
+                    if (padLeft >= 0 && padLeft <= 24 && padTop >= 0 && padTop <= 24 && padRight >= 0 && padRight <= 24 && padBottom >= 0 && padBottom <= 24)
+                    {
+                        if (padLeft != 0 || padTop != 0 || padRight != 0 || padBottom != 0)
+                        {
+                            SetWindowPos(
+                                hWnd,
+                                IntPtr.Zero,
+                                zx - padLeft,
+                                zy - padTop,
+                                w + padLeft + padRight,
+                                h + padTop + padBottom,
+                                SWP_NOZORDER | SWP_NOACTIVATE
+                            );
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return true;
+        }
+
+        static void ParseZoneWatcherConfigLine(string jsonLine)
+        {
+            if (string.IsNullOrWhiteSpace(jsonLine)) return;
+            try
+            {
+                var root = Json.Deserialize<Dictionary<string, object>>(jsonLine);
+                if (root == null) return;
+                var rawList = root.ContainsKey("monitors") ? root["monitors"] as System.Collections.ArrayList : null;
+                var next = new List<WatcherMonitorConfig>();
+                if (rawList != null)
+                {
+                    foreach (object item in rawList)
+                    {
+                        var md = item as Dictionary<string, object>;
+                        if (md == null) continue;
+                        var b = md.ContainsKey("bounds") ? md["bounds"] as Dictionary<string, object> : null;
+                        var zArr = md.ContainsKey("zones") ? md["zones"] as System.Collections.ArrayList : null;
+                        if (b == null || zArr == null || zArr.Count == 0) continue;
+
+                        var zones = new List<WatcherZoneRect>();
+                        for (int i = 0; i < zArr.Count; i++)
+                        {
+                            var zd = zArr[i] as Dictionary<string, object>;
+                            if (zd == null) continue;
+                            zones.Add(new WatcherZoneRect
+                            {
+                                Index = zd.ContainsKey("zoneIndex") ? Convert.ToInt32(zd["zoneIndex"]) : i,
+                                X = Convert.ToInt32(zd["x"]),
+                                Y = Convert.ToInt32(zd["y"]),
+                                Width = Math.Max(40, Convert.ToInt32(zd["width"])),
+                                Height = Math.Max(40, Convert.ToInt32(zd["height"]))
+                            });
+                        }
+                        if (zones.Count == 0) continue;
+
+                        next.Add(new WatcherMonitorConfig
+                        {
+                            Key = md.ContainsKey("key") ? (md["key"] ?? "").ToString() : "",
+                            DisplayNumber = md.ContainsKey("displayNumber") ? Convert.ToInt32(md["displayNumber"]) : 1,
+                            DisplayLabel = md.ContainsKey("displayLabel") ? (md["displayLabel"] ?? "Display").ToString() : "Display",
+                            TemplateName = md.ContainsKey("templateName") ? (md["templateName"] ?? "Zones").ToString() : "Zones",
+                            BoundsX = Convert.ToInt32(b["x"]),
+                            BoundsY = Convert.ToInt32(b["y"]),
+                            BoundsW = Math.Max(100, Convert.ToInt32(b["width"])),
+                            BoundsH = Math.Max(100, Convert.ToInt32(b["height"])),
+                            Zones = zones
+                        });
+                    }
+                }
+                lock (_watcherLock)
+                {
+                    _watcherMonitors = next;
+                }
+            }
+            catch { }
+        }
+
+        static bool IsEligibleDragWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero || hWnd == _overlayHwnd || !IsWindow(hWnd) || !IsWindowVisible(hWnd)) return false;
+            var cls = new StringBuilder(128);
+            GetClassName(hWnd, cls, cls.Capacity);
+            string className = cls.ToString();
+            if (className == "Shell_TrayWnd" || className == "Shell_SecondaryTrayWnd" || className == "Progman" || className == "WorkerW" || className == "LabDisplayZoneOverlay")
+            {
+                return false;
+            }
+            RECT rc;
+            if (!GetWindowRect(hWnd, out rc)) return false;
+            return (rc.right - rc.left) >= 80 && (rc.bottom - rc.top) >= 50;
+        }
+
+        static GraphicsPath CreateRoundedRectPath(Rectangle rect, int radius)
+        {
+            var path = new GraphicsPath();
+            int d = Math.Max(2, Math.Min(radius * 2, Math.Min(rect.Width, rect.Height)));
+            path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        static void HideZoneOverlay()
+        {
+            if (_overlayVisible && _overlayHwnd != IntPtr.Zero)
+            {
+                ShowWindow(_overlayHwnd, SW_HIDE);
+            }
+            _overlayVisible = false;
+            _drawnMonitorIdx = -1;
+            _drawnZoneIdx = -1;
+            _pendingSnapZone = null;
+        }
+
+        static void RenderZoneOverlay(WatcherMonitorConfig mon, int monitorIdx, int hoveredZoneIdx)
+        {
+            if (_overlayHwnd == IntPtr.Zero || mon == null) return;
+            if (_overlayVisible && _drawnMonitorIdx == monitorIdx && _drawnZoneIdx == hoveredZoneIdx) return;
+
+            int w = Math.Max(100, mon.BoundsW);
+            int h = Math.Max(100, mon.BoundsH);
+
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.FromArgb(46, 6, 12, 10));
+
+                // Top-center floating badge showing monitor + template + quick hint
+                string headerText = string.Format("#{0} {1} · {2}   (Drop while holding Shift)", mon.DisplayNumber, mon.DisplayLabel, mon.TemplateName);
+                using (var badgeFont = new Font("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Pixel))
+                {
+                    SizeF textSize = g.MeasureString(headerText, badgeFont);
+                    int bw = Math.Min(w - 32, (int)textSize.Width + 28);
+                    int bh = 30;
+                    var badgeRect = new Rectangle((w - bw) / 2, 14, bw, bh);
+                    using (var badgePath = CreateRoundedRectPath(badgeRect, 15))
+                    using (var badgeFill = new SolidBrush(Color.FromArgb(220, 12, 22, 20)))
+                    using (var badgeBorder = new Pen(Color.FromArgb(190, 64, 138, 113), 1.5f))
+                    using (var badgeTextBrush = new SolidBrush(Color.FromArgb(245, 226, 248, 240)))
+                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    {
+                        g.FillPath(badgeFill, badgePath);
+                        g.DrawPath(badgeBorder, badgePath);
+                        g.DrawString(headerText, badgeFont, badgeTextBrush, badgeRect, sf);
+                    }
+                }
+
+                using (var numFont = new Font("Segoe UI", 28f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                {
+                    for (int i = 0; i < mon.Zones.Count; i++)
+                    {
+                        var z = mon.Zones[i];
+                        bool isHovered = (i == hoveredZoneIdx);
+                        int lx = z.X - mon.BoundsX;
+                        int ly = z.Y - mon.BoundsY;
+                        var zRect = new Rectangle(lx, ly, z.Width, z.Height);
+
+                        using (var zPath = CreateRoundedRectPath(zRect, 12))
+                        using (var zFill = new SolidBrush(isHovered ? Color.FromArgb(95, 56, 189, 248) : Color.FromArgb(48, 16, 185, 129)))
+                        using (var zBorder = new Pen(isHovered ? Color.FromArgb(245, 56, 189, 248) : Color.FromArgb(170, 64, 138, 113), isHovered ? 3f : 1.5f))
+                        using (var numBrush = new SolidBrush(isHovered ? Color.FromArgb(255, 240, 249, 255) : Color.FromArgb(200, 176, 228, 204)))
+                        {
+                            g.FillPath(zFill, zPath);
+                            g.DrawPath(zBorder, zPath);
+                            g.DrawString((i + 1).ToString(), numFont, numBrush, zRect, sfCenter);
+                        }
+                    }
+                }
+
+                IntPtr screenDc = GetDC(IntPtr.Zero);
+                IntPtr memDc = CreateCompatibleDC(screenDc);
+                IntPtr hBmp = bmp.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
+                IntPtr oldBmp = SelectObject(memDc, hBmp);
+                try
+                {
+                    POINTL ptDst = new POINTL { x = mon.BoundsX, y = mon.BoundsY };
+                    SIZE size = new SIZE { cx = w, cy = h };
+                    POINTL ptSrc = new POINTL { x = 0, y = 0 };
+                    BLENDFUNCTION blend = new BLENDFUNCTION
+                    {
+                        BlendOp = 0,
+                        BlendFlags = 0,
+                        SourceConstantAlpha = 255,
+                        AlphaFormat = 1 // AC_SRC_ALPHA
+                    };
+                    UpdateLayeredWindow(_overlayHwnd, screenDc, ref ptDst, ref size, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                }
+                finally
+                {
+                    SelectObject(memDc, oldBmp);
+                    DeleteObject(hBmp);
+                    DeleteDC(memDc);
+                    ReleaseDC(IntPtr.Zero, screenDc);
+                }
+            }
+
+            SetWindowPos(_overlayHwnd, HWND_TOPMOST, mon.BoundsX, mon.BoundsY, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            _overlayVisible = true;
+            _drawnMonitorIdx = monitorIdx;
+            _drawnZoneIdx = hoveredZoneIdx;
+        }
+
+        static void EvaluateActiveDragZones()
+        {
+            if (_dragHwnd == IntPtr.Zero || !IsWindow(_dragHwnd))
+            {
+                KillTimer(_overlayHwnd, TIMER_DRAG_POLL);
+                _dragHwnd = IntPtr.Zero;
+                HideZoneOverlay();
+                return;
+            }
+
+            RECT curRc;
+            if (!GetWindowRect(_dragHwnd, out curRc))
+            {
+                HideZoneOverlay();
+                return;
+            }
+
+            int sw = _dragStartRect.right - _dragStartRect.left;
+            int sh = _dragStartRect.bottom - _dragStartRect.top;
+            int cw = curRc.right - curRc.left;
+            int ch = curRc.bottom - curRc.top;
+            if (!_dragWasZoomed && (Math.Abs(cw - sw) > 4 || Math.Abs(ch - sh) > 4))
+            {
+                _dragIsResize = true;
+            }
+            if (_dragIsResize)
+            {
+                HideZoneOverlay();
+                return;
+            }
+
+            bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+            if (!shiftDown || escDown)
+            {
+                HideZoneOverlay();
+                return;
+            }
+
+            POINTL pt;
+            if (!GetCursorPos(out pt))
+            {
+                HideZoneOverlay();
+                return;
+            }
+
+            List<WatcherMonitorConfig> snapshot;
+            lock (_watcherLock)
+            {
+                snapshot = _watcherMonitors;
+            }
+            if (snapshot == null || snapshot.Count == 0)
+            {
+                HideZoneOverlay();
+                return;
+            }
+
+            int monIdx = -1;
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                var m = snapshot[i];
+                if (pt.x >= m.BoundsX && pt.x < m.BoundsX + m.BoundsW && pt.y >= m.BoundsY && pt.y < m.BoundsY + m.BoundsH)
+                {
+                    monIdx = i;
+                    break;
+                }
+            }
+            if (monIdx < 0)
+            {
+                HideZoneOverlay();
+                return;
+            }
+
+            WatcherMonitorConfig targetMon = snapshot[monIdx];
+            int hoveredIdx = -1;
+            double bestDist = double.MaxValue;
+            for (int i = 0; i < targetMon.Zones.Count; i++)
+            {
+                var z = targetMon.Zones[i];
+                if (pt.x >= z.X && pt.x < z.X + z.Width && pt.y >= z.Y && pt.y < z.Y + z.Height)
+                {
+                    hoveredIdx = i;
+                    break;
+                }
+                // Handle cursor resting inside the gap between zones by picking closest zone edge within 32px
+                int dx = pt.x < z.X ? (z.X - pt.x) : (pt.x > z.X + z.Width ? pt.x - (z.X + z.Width) : 0);
+                int dy = pt.y < z.Y ? (z.Y - pt.y) : (pt.y > z.Y + z.Height ? pt.y - (z.Y + z.Height) : 0);
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist <= 32.0 && dist < bestDist)
+                {
+                    bestDist = dist;
+                    hoveredIdx = i;
+                }
+            }
+
+            _pendingSnapZone = hoveredIdx >= 0 ? targetMon.Zones[hoveredIdx] : null;
+            RenderZoneOverlay(targetMon, monIdx, hoveredIdx);
+        }
+
+        static void ZoneWinEventCallback(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+        {
+            if (idObject != 0) return;
+
+            if (eventType == EVENT_SYSTEM_MOVESIZESTART)
+            {
+                if (!IsEligibleDragWindow(hwnd)) return;
+                RECT startRc;
+                if (!GetWindowRect(hwnd, out startRc)) return;
+
+                _dragHwnd = hwnd;
+                _dragStartRect = startRc;
+                _dragWasZoomed = IsZoomed(hwnd);
+                _dragIsResize = false;
+                _pendingSnapZone = null;
+                SetTimer(_overlayHwnd, TIMER_DRAG_POLL, 20, IntPtr.Zero);
+                EvaluateActiveDragZones();
+            }
+            else if (eventType == EVENT_SYSTEM_MOVESIZEEND)
+            {
+                KillTimer(_overlayHwnd, TIMER_DRAG_POLL);
+                IntPtr finishedHwnd = _dragHwnd;
+                WatcherZoneRect snapTarget = null;
+                bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+
+                if (finishedHwnd != IntPtr.Zero && _overlayVisible && !_dragIsResize && shiftDown && !escDown)
+                {
+                    snapTarget = _pendingSnapZone;
+                }
+
+                HideZoneOverlay();
+                _dragHwnd = IntPtr.Zero;
+                _dragIsResize = false;
+
+                if (snapTarget != null && finishedHwnd == hwnd)
+                {
+                    SnapHwndToRect(finishedHwnd, snapTarget.X, snapTarget.Y, snapTarget.Width, snapTarget.Height);
+                }
+            }
+        }
+
+        static IntPtr ZoneOverlayWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            if (msg == WM_TIMER && wParam.ToInt64() == 101)
+            {
+                EvaluateActiveDragZones();
+                return IntPtr.Zero;
+            }
+            if (msg == WM_APP_RELOAD_ZONES)
+            {
+                if (_overlayVisible && _dragHwnd != IntPtr.Zero)
+                {
+                    _drawnMonitorIdx = -1;
+                    _drawnZoneIdx = -1;
+                    EvaluateActiveDragZones();
+                }
+                return IntPtr.Zero;
+            }
+            return DefWindowProc(hWnd, msg, wParam, lParam);
+        }
+
+        static void RunZoneWatcher()
+        {
+            _watcherThreadId = GetCurrentThreadId();
+
+            string firstLine = Console.ReadLine();
+            if (firstLine == null) return;
+            ParseZoneWatcherConfigLine(firstLine);
+
+            _wndProcKeepAlive = new WndProcDelegate(ZoneOverlayWndProc);
+            IntPtr hInstance = GetModuleHandle(null);
+            var wcx = new WNDCLASSEX
+            {
+                cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEX)),
+                style = 0,
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProcKeepAlive),
+                cbClsExtra = 0,
+                cbWndExtra = 0,
+                hInstance = hInstance,
+                hIcon = IntPtr.Zero,
+                hCursor = IntPtr.Zero,
+                hbrBackground = IntPtr.Zero,
+                lpszMenuName = null,
+                lpszClassName = "LabDisplayZoneOverlay",
+                hIconSm = IntPtr.Zero
+            };
+            RegisterClassEx(ref wcx);
+
+            _overlayHwnd = CreateWindowEx(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | (uint)WS_EX_TOPMOST | (uint)WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                "LabDisplayZoneOverlay",
+                "LabDisplay Zone Overlay",
+                WS_POPUP,
+                0,
+                0,
+                100,
+                100,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                hInstance,
+                IntPtr.Zero
+            );
+
+            _winEventKeepAlive = new WinEventDelegate(ZoneWinEventCallback);
+            IntPtr hook = SetWinEventHook(
+                EVENT_SYSTEM_MOVESIZESTART,
+                EVENT_SYSTEM_MOVESIZEEND,
+                IntPtr.Zero,
+                _winEventKeepAlive,
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT
+            );
+
+            var readerThread = new Thread(delegate()
+            {
+                try
+                {
+                    string line;
+                    while ((line = Console.ReadLine()) != null)
+                    {
+                        ParseZoneWatcherConfigLine(line);
+                        if (_overlayHwnd != IntPtr.Zero)
+                        {
+                            PostMessage(_overlayHwnd, WM_APP_RELOAD_ZONES, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
+                }
+                catch { }
+                PostThreadMessage(_watcherThreadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+            });
+            readerThread.IsBackground = true;
+            readerThread.Start();
+
+            MSG msg;
+            while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+
+            if (hook != IntPtr.Zero) UnhookWinEvent(hook);
+            if (_overlayHwnd != IntPtr.Zero)
+            {
+                DestroyWindow(_overlayHwnd);
+                _overlayHwnd = IntPtr.Zero;
+            }
         }
     }
 }

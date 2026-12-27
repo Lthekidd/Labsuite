@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10.62 - 2026-12-28
+
+### LabDisplay: Shift + Drag FancyZones Overlay (0% Idle CPU)
+- Added native Windows **Shift + Drag Zone Overlay** (`LabDisplayHelper.exe zone-watcher`): hold `Shift` while dragging any window to preview the monitor's FancyZones layout directly on screen (`UpdateLayeredWindow` with per-pixel alpha), highlight the hovered zone, and snap the window on mouse release.
+- Uses an OS `SetWinEventHook` (`EVENT_SYSTEM_MOVESIZESTART` / `MOVESIZEEND`) interrupt instead of low-level mouse/keyboard hooks or background polling, keeping idle and in-game FPS completely unaffected (0% CPU when not dragging a window titlebar).
+- Added Windows 10/11 DWM invisible frame border compensation (`DwmGetWindowAttribute`) in `SnapHwndToRect` so snapped windows sit flush edge-to-edge.
+- Added a **Shift + Drag Zones** toggle in both **Zone Layouts** and **PowerToys & Utilities**, with automatic 2-zone smart defaults for monitors that haven't picked a custom template yet (unless set to **Freeform (No Zones)**).
+
 ## 2.10.61 - 2026-12-28
 
 ### LabDisplay: Custom Monitor Labels

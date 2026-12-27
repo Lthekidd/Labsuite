@@ -1708,7 +1708,31 @@ export default function LabDisplay({ active = true }) {
                     );
                   })}
                 </div>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label
+                    title="Hold Shift while dragging any window to show this monitor's zones and snap on drop (0% idle/game FPS impact via OS WinEventHook)"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      height: '32px',
+                      padding: '0 10px',
+                      borderRadius: '8px',
+                      border: state?.settings?.shiftDragZones ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
+                      background: state?.settings?.shiftDragZones ? 'var(--accent-primary-alpha)' : 'rgba(0,0,0,0.22)',
+                      color: state?.settings?.shiftDragZones ? 'var(--text-secondary)' : 'var(--text-muted)',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(state?.settings?.shiftDragZones ?? true)}
+                      onChange={e => handleUpdateSetting({ shiftDragZones: e.target.checked })}
+                    />
+                    Shift + Drag Zones
+                  </label>
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -2558,6 +2582,14 @@ export default function LabDisplay({ active = true }) {
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
+                    checked={Boolean(state?.settings?.shiftDragZones ?? true)}
+                    onChange={e => handleUpdateSetting({ shiftDragZones: e.target.checked })}
+                  />
+                  <span>Hold Shift while dragging windows to show &amp; snap FancyZones layouts (0% idle CPU via OS WinEventHook)</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
                     checked={Boolean(state?.settings?.confirmSavedProfiles)}
                     onChange={e => handleUpdateSetting({ confirmSavedProfiles: e.target.checked })}
                   />
@@ -2574,7 +2606,7 @@ export default function LabDisplay({ active = true }) {
               </div>
 
               <div style={{ ...subCardStyle, fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                <strong>Why FPS stays untouched:</strong> LabDisplay spawns no background service, installs no low-level mouse/keyboard hooks, and runs no polling loop. Native CCD/DDC commands execute via a 48 KB on-demand binary and exit immediately.
+                <strong>Why FPS stays untouched:</strong> LabDisplay installs no low-level mouse/keyboard hooks and runs zero polling loops. Native CCD/DDC commands exit immediately, and Shift + Drag Zones uses an OS <code>SetWinEventHook</code> interrupt that sleeps at 0% CPU until you drag a window titlebar.
               </div>
             </div>
           </div>

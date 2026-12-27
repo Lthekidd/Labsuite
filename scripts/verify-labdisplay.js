@@ -133,6 +133,35 @@ async function main() {
   assert.strictEqual(vZones.length, 3, 'rows-3 template must generate 3 vertical stacked zones');
   assert.ok(vZones[0].y < vZones[1].y && vZones[1].y < vZones[2].y, 'Vertical zones must stack top-to-bottom');
 
+  // Test Shift+Drag FancyZones payload builder (auto-default portrait/landscape + custom labels)
+  const watcherPayload = labDisplay._internal.buildZoneWatcherPayload([
+    {
+      key: 'dp-left',
+      displayNumber: 1,
+      friendlyName: 'HP 27xq',
+      customLabel: 'Vertical',
+      active: true,
+      bounds: { x: -1440, y: -1319, width: 1440, height: 2560 },
+      workArea: { x: -1440, y: -1319, width: 1440, height: 2512 }
+    },
+    {
+      key: 'dp-mid',
+      displayNumber: 2,
+      friendlyName: 'LC27RG50',
+      active: true,
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 }
+    }
+  ]);
+  assert.strictEqual(watcherPayload.monitors.length, 2, 'Active monitors must be included in zone-watcher config');
+  assert.strictEqual(watcherPayload.monitors[0].displayLabel, 'Vertical', 'Zone overlay must show monitor custom label');
+  assert.strictEqual(watcherPayload.monitors[0].templateId, 'rows-2', 'Portrait monitor without saved layout must default to rows-2');
+  assert.strictEqual(watcherPayload.monitors[1].templateId, 'cols-2', 'Landscape monitor without saved layout must default to cols-2');
+
+  const programCsSrc = fs.readFileSync(path.join(root, 'native', 'LabDisplayHelper', 'Program.cs'), 'utf8');
+  assert.ok(programCsSrc.includes('case "zone-watcher":'), 'Native helper must expose zone-watcher command');
+  assert.ok(programCsSrc.includes('SetWinEventHook('), 'Native helper must use OS SetWinEventHook for zero-idle Shift+Drag zones');
+
   // Test custom monitor label persistence across OFF/ON & enrichment
   const db = require('../main/database');
   const prevMem = db.getSetting('labdisplay_monitor_memory');

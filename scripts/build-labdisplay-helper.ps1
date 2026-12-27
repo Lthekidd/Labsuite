@@ -26,6 +26,7 @@ New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 & $csc /nologo /optimize+ /platform:anycpu /target:exe `
   /reference:System.dll `
   /reference:System.Core.dll `
+  /reference:System.Drawing.dll `
   /reference:System.Management.dll `
   /reference:System.Web.Extensions.dll `
   /out:$outExe $source
