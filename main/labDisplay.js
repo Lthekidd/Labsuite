@@ -19,9 +19,90 @@ const HELPER_TIMEOUT_MS = 12000;
 const DEFAULT_SETTINGS = Object.freeze({
   confirmSavedProfiles: false,
   autoRestoreWindows: true,
+  autoSnapZonesOnSwitch: false,
   alwaysOnTopHotkey: '',
-  colorPickerHotkey: ''
+  colorPickerHotkey: '',
+  zoneLayoutHotkey: ''
 });
+
+const ZONE_TEMPLATES = [
+  { id: 'none', name: 'Freeform (No Zones)', orientation: 'any', rects: [] },
+  {
+    id: 'cols-2',
+    name: '2 Columns',
+    orientation: 'landscape',
+    rects: [
+      { x: 0, y: 0, w: 0.5, h: 1 },
+      { x: 0.5, y: 0, w: 0.5, h: 1 }
+    ]
+  },
+  {
+    id: 'cols-3',
+    name: '3 Columns',
+    orientation: 'landscape',
+    rects: [
+      { x: 0, y: 0, w: 0.3333, h: 1 },
+      { x: 0.3333, y: 0, w: 0.3334, h: 1 },
+      { x: 0.6667, y: 0, w: 0.3333, h: 1 }
+    ]
+  },
+  {
+    id: 'priority-grid',
+    name: 'Priority Grid (25/50/25)',
+    orientation: 'landscape',
+    rects: [
+      { x: 0, y: 0, w: 0.25, h: 1 },
+      { x: 0.25, y: 0, w: 0.5, h: 1 },
+      { x: 0.75, y: 0, w: 0.25, h: 1 }
+    ]
+  },
+  {
+    id: 'focus-stack',
+    name: 'Focus + Right Stack',
+    orientation: 'landscape',
+    rects: [
+      { x: 0, y: 0, w: 0.65, h: 1 },
+      { x: 0.65, y: 0, w: 0.35, h: 0.5 },
+      { x: 0.65, y: 0.5, w: 0.35, h: 0.5 }
+    ]
+  },
+  {
+    id: 'rows-2',
+    name: '2 Rows (Top / Bottom)',
+    orientation: 'portrait',
+    rects: [
+      { x: 0, y: 0, w: 1, h: 0.5 },
+      { x: 0, y: 0.5, w: 1, h: 0.5 }
+    ]
+  },
+  {
+    id: 'rows-3',
+    name: '3 Rows (Vertical Stack)',
+    orientation: 'portrait',
+    rects: [
+      { x: 0, y: 0, w: 1, h: 0.3333 },
+      { x: 0, y: 0.3333, w: 1, h: 0.3334 },
+      { x: 0, y: 0.6667, w: 1, h: 0.3333 }
+    ]
+  },
+  {
+    id: 'grid-2x2',
+    name: '2×2 Grid',
+    orientation: 'any',
+    rects: [
+      { x: 0, y: 0, w: 0.5, h: 0.5 },
+      { x: 0.5, y: 0, w: 0.5, h: 0.5 },
+      { x: 0, y: 0.5, w: 0.5, h: 0.5 },
+      { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }
+    ]
+  },
+  {
+    id: 'full',
+    name: 'Full Work Area',
+    orientation: 'any',
+    rects: [{ x: 0, y: 0, w: 1, h: 1 }]
+  }
+];
 
 let initialized = false;
 let mainWindowGetter = null;
@@ -31,10 +112,10 @@ let helperBuildPromise = null;
 let cachedInspect = null;
 let lastWindowSnapshot = null;
 let recentColors = [];
-let pendingRevert = null; // { previousSnapshot, expiresAt, timer }
+let pendingRevert = null;
 
 let awakeState = {
-  mode: 'off', // 'off' | 'display' | 'system'
+  mode: 'off',
   blockerId: null,
   startedAt: null,
   expiresAt: null,
@@ -45,7 +126,7 @@ let identifyWindows = [];
 let colorPickerWindows = [];
 let registeredHotkeys = [];
 let displayEventDebounce = null;
-let gammaStates = {}; // gdiDeviceName -> { brightness, warmth, gamma }
+let gammaStates = {};
 
 function isSupported() {
   return process.platform === 'win32';
@@ -89,7 +170,6 @@ async function ensureHelperExecutable() {
   const existing = resolveHelperCandidates().find(p => fs.existsSync(p));
   if (existing) return existing;
 
-  // Dev fallback: compile from native/LabDisplayHelper/Program.cs if csc.exe exists
   if (helperBuildPromise) return helperBuildPromise;
   const scriptPath = path.join(__dirname, '../scripts/build-labdisplay-helper.ps1');
   if (!fs.existsSync(scriptPath)) {
@@ -174,7 +254,7 @@ async function runHelper(args = [], stdinData = null, timeoutMs = HELPER_TIMEOUT
   });
 }
 
-// ── Settings & Profile Storage ────────────────────────────────────────────────
+// ── Settings, Monitor Memory, Home Layout & Zone Storage ──────────────────────
 
 function getSettings() {
   try {
@@ -186,8 +266,12 @@ function getSettings() {
       autoRestoreWindows: typeof raw.autoRestoreWindows === 'boolean'
         ? raw.autoRestoreWindows
         : DEFAULT_SETTINGS.autoRestoreWindows,
+      autoSnapZonesOnSwitch: typeof raw.autoSnapZonesOnSwitch === 'boolean'
+        ? raw.autoSnapZonesOnSwitch
+        : DEFAULT_SETTINGS.autoSnapZonesOnSwitch,
       alwaysOnTopHotkey: typeof raw.alwaysOnTopHotkey === 'string' ? raw.alwaysOnTopHotkey.trim() : '',
-      colorPickerHotkey: typeof raw.colorPickerHotkey === 'string' ? raw.colorPickerHotkey.trim() : ''
+      colorPickerHotkey: typeof raw.colorPickerHotkey === 'string' ? raw.colorPickerHotkey.trim() : '',
+      zoneLayoutHotkey: typeof raw.zoneLayoutHotkey === 'string' ? raw.zoneLayoutHotkey.trim() : ''
     };
   } catch (_) {
     return { ...DEFAULT_SETTINGS };
@@ -201,12 +285,183 @@ function saveSettings(updates = {}) {
   };
   next.confirmSavedProfiles = Boolean(next.confirmSavedProfiles);
   next.autoRestoreWindows = Boolean(next.autoRestoreWindows);
+  next.autoSnapZonesOnSwitch = Boolean(next.autoSnapZonesOnSwitch);
   next.alwaysOnTopHotkey = String(next.alwaysOnTopHotkey || '').trim();
   next.colorPickerHotkey = String(next.colorPickerHotkey || '').trim();
+  next.zoneLayoutHotkey = String(next.zoneLayoutHotkey || '').trim();
 
   db.setSetting('labdisplay_settings', JSON.stringify(next));
   syncGlobalShortcuts();
   return next;
+}
+
+function getMonitorMemory() {
+  try {
+    const parsed = JSON.parse(db.getSetting('labdisplay_monitor_memory') || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveMonitorMemory(memory) {
+  db.setSetting('labdisplay_monitor_memory', JSON.stringify(memory || {}));
+}
+
+function getHomeLayout() {
+  try {
+    const parsed = JSON.parse(db.getSetting('labdisplay_home_layout') || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveHomeLayoutMap(home) {
+  db.setSetting('labdisplay_home_layout', JSON.stringify(home || {}));
+}
+
+function getZoneLayouts() {
+  try {
+    const parsed = JSON.parse(db.getSetting('labdisplay_zone_layouts') || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveZoneLayoutsMap(layouts) {
+  db.setSetting('labdisplay_zone_layouts', JSON.stringify(layouts || {}));
+}
+
+function extractMonitorConfigFromDisplay(d) {
+  return {
+    key: d.key,
+    monitorDevicePath: d.monitorDevicePath || '',
+    friendlyName: d.friendlyName || 'Display',
+    x: d.bounds?.x || 0,
+    y: d.bounds?.y || 0,
+    width: d.bounds?.width || d.edid?.nativeWidth || 1920,
+    height: d.bounds?.height || d.edid?.nativeHeight || 1080,
+    sourceWidth: d.sourceWidth || d.bounds?.width || d.edid?.nativeWidth || 1920,
+    sourceHeight: d.sourceHeight || d.bounds?.height || d.edid?.nativeHeight || 1080,
+    refreshHz: d.refreshRateHz || 60,
+    refreshNumerator: d.refreshNumerator || 0,
+    refreshDenominator: d.refreshDenominator || 0,
+    rotation: d.rotation || 0,
+    dpiPercent: d.dpiPercent || 100,
+    isPrimary: Boolean(d.isPrimary)
+  };
+}
+
+/**
+ * Keeps stable monitor slot numbers (1, 2, 3...) across ON/OFF switches,
+ * persists each monitor's high-refresh/rotation/geometry memory,
+ * and seeds the All-Monitors Home Layout when all connected monitors are active.
+ */
+function syncMemoryAndEnrichDisplays(rawDisplays, { updateHomeIfAllActive = false } = {}) {
+  const list = Array.isArray(rawDisplays) ? rawDisplays.map(d => ({ ...d })) : [];
+  if (list.length === 0) return list;
+
+  const memory = getMonitorMemory();
+  const home = getHomeLayout();
+  const allActive = list.every(d => d.active);
+  let memoryChanged = false;
+
+  // Determine used slotNumbers already assigned in memory
+  const usedSlots = new Set();
+  for (const d of list) {
+    const slot = Number(memory[d.key]?.slotNumber);
+    if (Number.isInteger(slot) && slot > 0 && !usedSlots.has(slot)) {
+      usedSlots.add(slot);
+    }
+  }
+
+  // Assign stable slot numbers to newly discovered displays sorted left-to-right
+  const unassigned = list
+    .filter(d => {
+      const slot = Number(memory[d.key]?.slotNumber);
+      return !Number.isInteger(slot) || slot <= 0;
+    })
+    .sort((a, b) => {
+      const ax = a.bounds?.x ?? 0;
+      const bx = b.bounds?.x ?? 0;
+      if (ax !== bx) return ax - bx;
+      return (a.bounds?.y ?? 0) - (b.bounds?.y ?? 0);
+    });
+
+  let nextSlot = 1;
+  for (const d of unassigned) {
+    while (usedSlots.has(nextSlot)) nextSlot++;
+    usedSlots.add(nextSlot);
+    memory[d.key] = {
+      ...(memory[d.key] || {}),
+      ...extractMonitorConfigFromDisplay(d),
+      slotNumber: nextSlot
+    };
+    memoryChanged = true;
+  }
+
+  // Update memory for active monitors and enrich inactive monitors with remembered specs
+  for (const d of list) {
+    const slot = memory[d.key]?.slotNumber || d.displayNumber || 1;
+    d.windowsDisplayNumber = d.displayNumber;
+    d.displayNumber = slot;
+
+    if (d.active) {
+      const prev = memory[d.key] || {};
+      const liveCfg = extractMonitorConfigFromDisplay(d);
+      memory[d.key] = {
+        ...prev,
+        ...liveCfg,
+        slotNumber: slot,
+        // Keep previous x/y/isPrimary in memory if we are in a subset mode unless all monitors are active
+        x: allActive ? liveCfg.x : (prev.x !== undefined ? prev.x : liveCfg.x),
+        y: allActive ? liveCfg.y : (prev.y !== undefined ? prev.y : liveCfg.y),
+        isPrimary: allActive ? liveCfg.isPrimary : (prev.isPrimary !== undefined ? prev.isPrimary : liveCfg.isPrimary)
+      };
+      memoryChanged = true;
+    } else {
+      const remembered = home[d.key] || memory[d.key];
+      if (remembered) {
+        d.bounds = {
+          x: remembered.x ?? d.bounds?.x ?? 0,
+          y: remembered.y ?? d.bounds?.y ?? 0,
+          width: remembered.width || d.bounds?.width || 1920,
+          height: remembered.height || d.bounds?.height || 1080
+        };
+        d.sourceWidth = remembered.sourceWidth || d.sourceWidth || d.bounds.width;
+        d.sourceHeight = remembered.sourceHeight || d.sourceHeight || d.bounds.height;
+        d.refreshRateHz = remembered.refreshHz || d.refreshRateHz || 60;
+        d.refreshNumerator = remembered.refreshNumerator || 0;
+        d.refreshDenominator = remembered.refreshDenominator || 0;
+        d.rotation = remembered.rotation ?? d.rotation ?? 0;
+        d.dpiPercent = remembered.dpiPercent || d.dpiPercent || 100;
+        d.remembered = true;
+      }
+    }
+  }
+
+  if (memoryChanged) {
+    saveMonitorMemory(memory);
+  }
+
+  // Seed home layout automatically if empty and all monitors are active, or when explicitly updating home
+  const hasHome = Object.keys(home).length >= list.length;
+  if (allActive && (!hasHome || updateHomeIfAllActive)) {
+    const nextHome = {};
+    for (const d of list) {
+      nextHome[d.key] = {
+        ...extractMonitorConfigFromDisplay(d),
+        slotNumber: d.displayNumber
+      };
+    }
+    saveHomeLayoutMap(nextHome);
+  }
+
+  // Always keep consistent slot order (1, 2, 3...) across UI cards & quick-combo labels
+  list.sort((a, b) => (a.displayNumber || 99) - (b.displayNumber || 99));
+  return list;
 }
 
 function getProfiles() {
@@ -304,7 +559,10 @@ function clearPendingRevert() {
 
 async function confirmTopology() {
   clearPendingRevert();
-  const state = await getState({ refresh: true });
+  const res = await runHelper(['inspect']);
+  res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: true });
+  cachedInspect = res;
+  const state = buildPublicState(cachedInspect);
   broadcastStateChanged({ confirmed: true });
   return state;
 }
@@ -319,6 +577,7 @@ async function revertTopology() {
 
   if (isSupported()) {
     const res = await runHelper(['restore-snapshot'], snapshot);
+    res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: false });
     cachedInspect = res;
   }
   const state = buildPublicState(cachedInspect);
@@ -343,6 +602,9 @@ function buildPublicState(inspectResult) {
     virtualDesktop: safeInspect.virtualDesktop || { x: 0, y: 0, width: 0, height: 0, activeCount: 0, totalAvailableCount: 0 },
     profiles: getProfiles(),
     settings: getSettings(),
+    homeLayout: getHomeLayout(),
+    zoneLayouts: getZoneLayouts(),
+    zoneTemplates: ZONE_TEMPLATES,
     awake: getPublicAwakeState(),
     pendingRevert: getPublicPendingRevert(),
     recentColors: [...recentColors],
@@ -356,12 +618,14 @@ async function getState({ refresh = true } = {}) {
     return buildPublicState(null);
   }
   if (refresh || !cachedInspect) {
-    cachedInspect = await runHelper(['inspect']);
+    const res = await runHelper(['inspect']);
+    res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: false });
+    cachedInspect = res;
   }
   return buildPublicState(cachedInspect);
 }
 
-async function applyTopology({ monitors, requireConfirm = true, windowsToRestore = null } = {}) {
+async function applyTopology({ monitors, requireConfirm = true, windowsToRestore = null, updateHomeIfAllActive = false } = {}) {
   if (!isSupported()) {
     throw new Error('Display topology control is only supported on Windows.');
   }
@@ -373,12 +637,12 @@ async function applyTopology({ monitors, requireConfirm = true, windowsToRestore
     throw new Error('At least one monitor must remain enabled.');
   }
 
-  // Capture rollback snapshot before applying
   const beforeInspect = await runHelper(['inspect']);
   const previousSnapshot = beforeInspect?.rawTopologySnapshot || null;
 
   clearPendingRevert();
   const applied = await runHelper(['apply-topology'], { monitors: monitors });
+  applied.displays = syncMemoryAndEnrichDisplays(applied.displays, { updateHomeIfAllActive });
   cachedInspect = applied;
 
   if (requireConfirm && previousSnapshot) {
@@ -392,12 +656,19 @@ async function applyTopology({ monitors, requireConfirm = true, windowsToRestore
     pendingRevert = { previousSnapshot, expiresAt, timer };
   }
 
+  const settings = getSettings();
   if (Array.isArray(windowsToRestore) && windowsToRestore.length > 0) {
     setTimeout(() => {
       runHelper(['restore-windows'], windowsToRestore).catch(err => {
         console.warn('LabDisplay: Window restore failed:', err.message);
       });
     }, 650);
+  } else if (settings.autoSnapZonesOnSwitch) {
+    setTimeout(() => {
+      snapZones().catch(err => {
+        console.warn('LabDisplay: Auto-snap zones failed:', err.message);
+      });
+    }, 700);
   }
 
   const state = buildPublicState(cachedInspect);
@@ -409,9 +680,92 @@ async function applyTopology({ monitors, requireConfirm = true, windowsToRestore
 }
 
 /**
- * Smart quick-combo switcher for enabling a specific subset of monitors (e.g. [1+2], [2+3], [1+2+3])
- * while preserving existing positions/refresh rates where possible and tiling newly enabled monitors cleanly.
+ * Collapses horizontal gaps when a middle monitor is disabled so remaining monitors
+ * stay strictly edge-to-edge in their exact left-to-right physical order,
+ * while restoring exact Home Layout positions, 240Hz refresh rates, and 90° rotations when re-enabled.
  */
+function buildOrderedComboPayload(allDisplays, keySet, home, memory) {
+  const selectedRaw = allDisplays
+    .filter(d => keySet.has(String(d.key || '').toLowerCase()))
+    .map(d => {
+      const saved = home[d.key] || memory[d.key] || {};
+      const width = saved.width || d.bounds?.width || d.edid?.nativeWidth || 1920;
+      const height = saved.height || d.bounds?.height || d.edid?.nativeHeight || 1080;
+      const rotation = saved.rotation !== undefined ? saved.rotation : (d.rotation || 0);
+      const isPortrait = rotation === 90 || rotation === 270;
+      const sourceWidth = saved.sourceWidth || d.sourceWidth || (isPortrait ? height : width);
+      const sourceHeight = saved.sourceHeight || d.sourceHeight || (isPortrait ? width : height);
+      // Prefer the highest remembered/live refresh rate so an inactive monitor never drops to 60Hz
+      const refreshHz = (saved.refreshHz && saved.refreshHz > 0)
+        ? saved.refreshHz
+        : (d.refreshRateHz || 60);
+      const refreshNumerator = saved.refreshNumerator || (d.active ? d.refreshNumerator : 0) || 0;
+      const refreshDenominator = saved.refreshDenominator || (d.active ? d.refreshDenominator : 0) || 0;
+
+      return {
+        key: d.key,
+        x: saved.x !== undefined ? saved.x : (d.bounds?.x || 0),
+        y: saved.y !== undefined ? saved.y : (d.bounds?.y || 0),
+        width,
+        height,
+        sourceWidth,
+        sourceHeight,
+        refreshHz,
+        refreshNumerator,
+        refreshDenominator,
+        rotation,
+        dpiPercent: saved.dpiPercent || d.dpiPercent || 100,
+        wasHomePrimary: Boolean(saved.isPrimary || (d.active && d.isPrimary))
+      };
+    });
+
+  // Sort strictly left-to-right by remembered X (then Y) so mouse movement order never scrambles!
+  selectedRaw.sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y));
+
+  // If this is NOT the full set, collapse any horizontal gap caused by omitting a middle monitor
+  const isFullSet = selectedRaw.length === allDisplays.length;
+  if (!isFullSet && selectedRaw.length > 1) {
+    let shiftX = 0;
+    let prevRight = selectedRaw[0].x + selectedRaw[0].width;
+    for (let i = 1; i < selectedRaw.length; i++) {
+      const cur = selectedRaw[i];
+      const curShiftedX = cur.x - shiftX;
+      if (curShiftedX > prevRight) {
+        shiftX += (curShiftedX - prevRight);
+      } else if (curShiftedX < prevRight && (cur.x + cur.width - shiftX) > selectedRaw[i - 1].x) {
+        // Prevent accidental overlap when adjacent sizes differ
+        shiftX -= (prevRight - curShiftedX);
+      }
+      cur.x -= shiftX;
+      prevRight = cur.x + cur.width;
+    }
+  }
+
+  const primaryItem = selectedRaw.find(m => m.wasHomePrimary) || selectedRaw[0];
+  const enabledByKey = new Map(selectedRaw.map(m => [m.key.toLowerCase(), m]));
+
+  return allDisplays.map(d => {
+    const item = enabledByKey.get(String(d.key || '').toLowerCase());
+    if (!item) return { key: d.key, enabled: false };
+    return {
+      key: item.key,
+      enabled: true,
+      isPrimary: item.key === primaryItem.key,
+      x: item.x,
+      y: item.y,
+      width: item.width,
+      height: item.height,
+      sourceWidth: item.sourceWidth,
+      sourceHeight: item.sourceHeight,
+      refreshHz: item.refreshHz,
+      refreshNumerator: item.refreshNumerator,
+      refreshDenominator: item.refreshDenominator,
+      rotation: item.rotation,
+      dpiPercent: item.dpiPercent
+    };
+  });
+}
+
 async function applyCombo({ keys, requireConfirm = true } = {}) {
   const keySet = new Set((Array.isArray(keys) ? keys : []).map(k => String(k || '').toLowerCase()));
   if (keySet.size === 0) {
@@ -419,65 +773,109 @@ async function applyCombo({ keys, requireConfirm = true } = {}) {
   }
 
   const current = await runHelper(['inspect']);
-  const allDisplays = Array.isArray(current.displays) ? current.displays : [];
+  current.displays = syncMemoryAndEnrichDisplays(current.displays, { updateHomeIfAllActive: false });
+  const allDisplays = current.displays;
   if (allDisplays.length === 0) {
     throw new Error('No displays detected.');
   }
 
-  const selected = allDisplays.filter(d => keySet.has(String(d.key || '').toLowerCase()));
-  if (selected.length === 0) {
+  const home = getHomeLayout();
+  const memory = getMonitorMemory();
+  const payload = buildOrderedComboPayload(allDisplays, keySet, home, memory);
+  if (!payload.some(p => p.enabled)) {
     throw new Error('None of the selected monitors are currently connected.');
   }
 
-  // Keep existing primary if included, otherwise promote the first selected monitor
-  const existingPrimary = selected.find(d => d.isPrimary && d.active);
-  const primaryMonitor = existingPrimary || selected[0];
+  return applyTopology({ monitors: payload, requireConfirm, updateHomeIfAllActive: false });
+}
 
-  // Calculate non-overlapping horizontal placement for monitors being newly turned on
-  const activeSelected = selected.filter(d => d.active);
-  let nextRightX = 0;
-  for (const d of activeSelected) {
-    const right = (d.bounds?.x || 0) + (d.bounds?.width || 1920);
-    if (right > nextRightX) nextRightX = right;
+// ── Home Layout & Re-Numbering ────────────────────────────────────────────────
+
+async function saveHomeLayout({ monitors = null } = {}) {
+  const current = await runHelper(['inspect']);
+  const displays = syncMemoryAndEnrichDisplays(current.displays, { updateHomeIfAllActive: false });
+  const memory = getMonitorMemory();
+  const prevHome = getHomeLayout();
+  const nextHome = { ...prevHome };
+
+  if (Array.isArray(monitors) && monitors.length > 0) {
+    for (const m of monitors) {
+      if (!m?.key || !m.enabled) continue;
+      nextHome[m.key] = {
+        ...(nextHome[m.key] || {}),
+        key: m.key,
+        friendlyName: m.friendlyName || nextHome[m.key]?.friendlyName || 'Display',
+        slotNumber: m.displayNumber || memory[m.key]?.slotNumber || 1,
+        x: m.x ?? 0,
+        y: m.y ?? 0,
+        width: m.width || 1920,
+        height: m.height || 1080,
+        sourceWidth: m.sourceWidth || m.width || 1920,
+        sourceHeight: m.sourceHeight || m.height || 1080,
+        refreshHz: m.refreshHz || 60,
+        refreshNumerator: m.refreshNumerator || 0,
+        refreshDenominator: m.refreshDenominator || 0,
+        rotation: m.rotation || 0,
+        dpiPercent: m.dpiPercent || 100,
+        isPrimary: Boolean(m.isPrimary)
+      };
+    }
+  } else {
+    for (const d of displays) {
+      if (d.active) {
+        nextHome[d.key] = {
+          ...extractMonitorConfigFromDisplay(d),
+          slotNumber: d.displayNumber
+        };
+      }
+    }
   }
 
-  const payload = allDisplays.map(d => {
-    const enabled = keySet.has(String(d.key || '').toLowerCase());
-    if (!enabled) {
-      return { key: d.key, enabled: false };
-    }
-    const width = d.bounds?.width || d.edid?.nativeWidth || 0;
-    const height = d.bounds?.height || d.edid?.nativeHeight || 0;
-    const sourceWidth = d.sourceWidth || ((d.rotation === 90 || d.rotation === 270) ? height : width);
-    const sourceHeight = d.sourceHeight || ((d.rotation === 90 || d.rotation === 270) ? width : height);
-    let x = d.bounds?.x || 0;
-    let y = d.bounds?.y || 0;
+  saveHomeLayoutMap(nextHome);
+  const state = await getState({ refresh: false });
+  broadcastStateChanged();
+  return state;
+}
 
-    if (!d.active) {
-      x = d.key === primaryMonitor.key ? 0 : nextRightX;
-      y = 0;
-      nextRightX += width > 0 ? width : 1920;
-    }
+async function restoreHomeLayout() {
+  const current = await runHelper(['inspect']);
+  const displays = syncMemoryAndEnrichDisplays(current.displays, { updateHomeIfAllActive: false });
+  const home = getHomeLayout();
+  const memory = getMonitorMemory();
+  const allKeys = new Set(displays.map(d => String(d.key || '').toLowerCase()));
+  const payload = buildOrderedComboPayload(displays, allKeys, home, memory);
+  return applyTopology({ monitors: payload, requireConfirm: true, updateHomeIfAllActive: false });
+}
 
-    return {
-      key: d.key,
-      enabled: true,
-      isPrimary: d.key === primaryMonitor.key,
-      x,
-      y,
-      width,
-      height,
-      sourceWidth,
-      sourceHeight,
-      refreshHz: d.refreshRateHz || 0,
-      refreshNumerator: d.refreshNumerator || 0,
-      refreshDenominator: d.refreshDenominator || 0,
-      rotation: d.rotation || 0,
-      dpiPercent: d.dpiPercent || 100
-    };
+async function renumberMonitorsLeftToRight() {
+  const current = await runHelper(['inspect']);
+  const raw = Array.isArray(current.displays) ? current.displays : [];
+  const home = getHomeLayout();
+  const memory = getMonitorMemory();
+
+  const sorted = [...raw].sort((a, b) => {
+    const ax = home[a.key]?.x ?? memory[a.key]?.x ?? a.bounds?.x ?? 0;
+    const bx = home[b.key]?.x ?? memory[b.key]?.x ?? b.bounds?.x ?? 0;
+    if (ax !== bx) return ax - bx;
+    const ay = home[a.key]?.y ?? memory[a.key]?.y ?? a.bounds?.y ?? 0;
+    const by = home[b.key]?.y ?? memory[b.key]?.y ?? b.bounds?.y ?? 0;
+    return ay - by;
   });
 
-  return applyTopology({ monitors: payload, requireConfirm });
+  sorted.forEach((d, idx) => {
+    const slot = idx + 1;
+    memory[d.key] = {
+      ...(memory[d.key] || extractMonitorConfigFromDisplay(d)),
+      slotNumber: slot
+    };
+    if (home[d.key]) {
+      home[d.key].slotNumber = slot;
+    }
+  });
+
+  saveMonitorMemory(memory);
+  saveHomeLayoutMap(home);
+  return getState({ refresh: true });
 }
 
 // ── Profiles ──────────────────────────────────────────────────────────────────
@@ -490,24 +888,11 @@ async function saveProfile({ id, name, hotkey = '', restoreWindows = false, capt
   let monitorConfigs = Array.isArray(monitors) ? monitors : null;
   if (!monitorConfigs) {
     const current = await runHelper(['inspect']);
-    monitorConfigs = (current.displays || []).map(d => ({
-      key: d.key,
-      monitorDevicePath: d.monitorDevicePath,
-      friendlyName: d.friendlyName,
+    const enriched = syncMemoryAndEnrichDisplays(current.displays, { updateHomeIfAllActive: false });
+    monitorConfigs = enriched.map(d => ({
+      ...extractMonitorConfigFromDisplay(d),
       displayNumber: d.displayNumber,
-      enabled: Boolean(d.active),
-      isPrimary: Boolean(d.isPrimary),
-      x: d.bounds?.x || 0,
-      y: d.bounds?.y || 0,
-      width: d.bounds?.width || d.edid?.nativeWidth || 0,
-      height: d.bounds?.height || d.edid?.nativeHeight || 0,
-      sourceWidth: d.sourceWidth || 0,
-      sourceHeight: d.sourceHeight || 0,
-      refreshHz: d.refreshRateHz || 0,
-      refreshNumerator: d.refreshNumerator || 0,
-      refreshDenominator: d.refreshDenominator || 0,
-      rotation: d.rotation || 0,
-      dpiPercent: d.dpiPercent || 100
+      enabled: Boolean(d.active)
     }));
   }
 
@@ -575,8 +960,136 @@ async function applyProfile({ id } = {}) {
   return applyTopology({
     monitors: profile.monitors,
     requireConfirm: Boolean(settings.confirmSavedProfiles),
-    windowsToRestore
+    windowsToRestore,
+    updateHomeIfAllActive: false
   });
+}
+
+// ── PowerToys FancyZones-Style Monitor Zone Layouts ───────────────────────────
+
+function computeZonePixelRects(workArea, templateId, gapPx = 8) {
+  const template = ZONE_TEMPLATES.find(t => t.id === templateId);
+  if (!template || !Array.isArray(template.rects) || template.rects.length === 0) return [];
+
+  const gap = Math.max(0, Math.min(32, Number(gapPx) || 0));
+  const waX = Number(workArea?.x) || 0;
+  const waY = Number(workArea?.y) || 0;
+  const waW = Math.max(320, Number(workArea?.width) || 1920);
+  const waH = Math.max(240, Number(workArea?.height) || 1080);
+
+  return template.rects.map((r, idx) => {
+    const rawX = waX + Math.round(r.x * waW);
+    const rawY = waY + Math.round(r.y * waH);
+    const rawW = Math.round(r.w * waW);
+    const rawH = Math.round(r.h * waH);
+    const halfGap = Math.floor(gap / 2);
+    const leftPad = r.x === 0 ? gap : halfGap;
+    const rightPad = (r.x + r.w >= 0.99) ? gap : halfGap;
+    const topPad = r.y === 0 ? gap : halfGap;
+    const bottomPad = (r.y + r.h >= 0.99) ? gap : halfGap;
+
+    return {
+      zoneIndex: idx,
+      x: rawX + leftPad,
+      y: rawY + topPad,
+      width: Math.max(160, rawW - leftPad - rightPad),
+      height: Math.max(120, rawH - topPad - bottomPad)
+    };
+  });
+}
+
+async function saveZoneLayout({ monitorKey, templateId, gapPx = 8, assignments = [] } = {}) {
+  if (!monitorKey) throw new Error('Monitor key is required.');
+  const layouts = getZoneLayouts();
+  layouts[monitorKey] = {
+    templateId: ZONE_TEMPLATES.some(t => t.id === templateId) ? templateId : 'none',
+    gapPx: Math.max(0, Math.min(32, Number(gapPx) || 0)),
+    assignments: Array.isArray(assignments) ? assignments : [],
+    updatedAt: new Date().toISOString()
+  };
+  saveZoneLayoutsMap(layouts);
+  const state = await getState({ refresh: false });
+  broadcastStateChanged();
+  return state;
+}
+
+async function getWindowsList() {
+  if (!isSupported()) return { ok: true, windows: [] };
+  return runHelper(['snapshot-windows']);
+}
+
+async function snapZones({ monitorKey = null, autoTileUnassigned = false } = {}) {
+  if (!isSupported()) throw new Error('Zone layouts require Windows.');
+  const inspect = await runHelper(['inspect']);
+  const displays = syncMemoryAndEnrichDisplays(inspect.displays, { updateHomeIfAllActive: false });
+  const winRes = await runHelper(['snapshot-windows']);
+  const openWindows = Array.isArray(winRes?.windows) ? winRes.windows : [];
+  const layouts = getZoneLayouts();
+
+  const targetDisplays = monitorKey
+    ? displays.filter(d => d.active && d.key === monitorKey)
+    : displays.filter(d => d.active);
+
+  const snapRequests = [];
+  const usedHwnds = new Set();
+
+  for (const disp of targetDisplays) {
+    const cfg = layouts[disp.key];
+    if (!cfg || !cfg.templateId || cfg.templateId === 'none') continue;
+    const zoneRects = computeZonePixelRects(disp.workArea || disp.bounds, cfg.templateId, cfg.gapPx ?? 8);
+    if (zoneRects.length === 0) continue;
+
+    const assignments = Array.isArray(cfg.assignments) ? cfg.assignments : [];
+    for (const assign of assignments) {
+      const zRect = zoneRects[assign.zoneIndex];
+      if (!zRect) continue;
+      const procLower = String(assign.processName || '').toLowerCase();
+      const titleLower = String(assign.title || '').toLowerCase();
+      if (!procLower) continue;
+
+      const match = openWindows.find(w =>
+        !usedHwnds.has(w.hwnd) &&
+        String(w.processName || '').toLowerCase() === procLower &&
+        (!titleLower || String(w.title || '').toLowerCase().includes(titleLower))
+      );
+      if (match) {
+        usedHwnds.add(match.hwnd);
+        snapRequests.push({
+          hwnd: match.hwnd,
+          processName: match.processName,
+          title: match.title,
+          ...zRect
+        });
+      }
+    }
+
+    if (autoTileUnassigned) {
+      const b = disp.bounds;
+      const monWindows = openWindows.filter(w => {
+        if (usedHwnds.has(w.hwnd) || w.showCmd === 2) return false;
+        const cx = (w.x || 0) + (w.width || 0) / 2;
+        const cy = (w.y || 0) + (w.height || 0) / 2;
+        return cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height;
+      });
+      const freeZones = zoneRects.filter(zr =>
+        !snapRequests.some(sr => sr.x === zr.x && sr.y === zr.y && sr.width === zr.width)
+      );
+      monWindows.slice(0, freeZones.length).forEach((w, idx) => {
+        usedHwnds.add(w.hwnd);
+        snapRequests.push({
+          hwnd: w.hwnd,
+          processName: w.processName,
+          title: w.title,
+          ...freeZones[idx]
+        });
+      });
+    }
+  }
+
+  if (snapRequests.length === 0) {
+    return { ok: true, snappedCount: 0 };
+  }
+  return runHelper(['snap-windows'], snapRequests);
 }
 
 // ── Hardware Brightness, Contrast, Input, Gamma ───────────────────────────────
@@ -653,13 +1166,15 @@ async function identifyMonitors() {
   closeIdentifyOverlays();
   const displays = screen.getAllDisplays();
   const inspected = isSupported() ? await runHelper(['inspect']).catch(() => null) : null;
-  const infoDisplays = Array.isArray(inspected?.displays) ? inspected.displays.filter(d => d.active) : [];
+  const infoDisplays = inspected?.displays
+    ? syncMemoryAndEnrichDisplays(inspected.displays, { updateHomeIfAllActive: false }).filter(d => d.active)
+    : [];
 
   displays.forEach((disp, index) => {
     const matched = infoDisplays.find(d =>
       d.bounds &&
-      Math.abs(d.bounds.x - disp.bounds.x * (disp.scaleFactor || 1)) <= 4 &&
-      Math.abs(d.bounds.y - disp.bounds.y * (disp.scaleFactor || 1)) <= 4
+      Math.abs(d.bounds.x - disp.bounds.x * (disp.scaleFactor || 1)) <= 8 &&
+      Math.abs(d.bounds.y - disp.bounds.y * (disp.scaleFactor || 1)) <= 8
     ) || infoDisplays[index];
 
     const num = matched?.displayNumber || (index + 1);
@@ -891,6 +1406,13 @@ function syncGlobalShortcuts() {
       });
     });
   }
+  if (settings.zoneLayoutHotkey) {
+    tryRegister(settings.zoneLayoutHotkey, () => {
+      snapZones({ autoTileUnassigned: true }).catch(err => {
+        console.warn('LabDisplay: Zone Layout hotkey failed:', err.message);
+      });
+    });
+  }
 }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
@@ -962,6 +1484,12 @@ module.exports = {
   confirmTopology,
   revertTopology,
   applyCombo,
+  saveHomeLayout,
+  restoreHomeLayout,
+  renumberMonitorsLeftToRight,
+  saveZoneLayout,
+  getWindowsList,
+  snapZones,
   saveProfile,
   deleteProfile,
   applyProfile,
@@ -978,5 +1506,9 @@ module.exports = {
   startColorPicker,
   getColorPickerScreen,
   completeColorPicker,
-  closeColorPickerOverlays
+  closeColorPickerOverlays,
+  _internal: {
+    buildOrderedComboPayload,
+    computeZonePixelRects
+  }
 };

@@ -386,6 +386,22 @@ function updateTrayMenu() {
         }
       },
       {
+        label: 'Restore All-Monitors Home Layout',
+        click: () => {
+          labDisplay.restoreHomeLayout().catch(error => {
+            console.error('Tray: failed to restore home layout:', error.message);
+          });
+        }
+      },
+      {
+        label: 'Snap Windows to Zone Layouts',
+        click: () => {
+          labDisplay.snapZones({ autoTileUnassigned: true }).catch(error => {
+            console.error('Tray: failed to snap zone layouts:', error.message);
+          });
+        }
+      },
+      {
         label: 'Gather Windows to Primary',
         click: () => {
           labDisplay.gatherWindows().catch(error => {

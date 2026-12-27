@@ -2353,6 +2353,12 @@ function setupIpc(mainWindowArg, getMainWindow, createAppWindow) {
   ipcMain.handle('labdisplay:confirmTopology', async () => labDisplay.confirmTopology());
   ipcMain.handle('labdisplay:revertTopology', async () => labDisplay.revertTopology());
   ipcMain.handle('labdisplay:applyCombo', async (_event, payload = {}) => labDisplay.applyCombo(payload));
+  ipcMain.handle('labdisplay:saveHomeLayout', async (_event, payload = {}) => labDisplay.saveHomeLayout(payload));
+  ipcMain.handle('labdisplay:restoreHomeLayout', async () => labDisplay.restoreHomeLayout());
+  ipcMain.handle('labdisplay:renumberMonitors', async () => labDisplay.renumberMonitorsLeftToRight());
+  ipcMain.handle('labdisplay:saveZoneLayout', async (_event, payload = {}) => labDisplay.saveZoneLayout(payload));
+  ipcMain.handle('labdisplay:getWindows', async () => labDisplay.getWindowsList());
+  ipcMain.handle('labdisplay:snapZones', async (_event, payload = {}) => labDisplay.snapZones(payload));
   ipcMain.handle('labdisplay:saveProfile', async (_event, payload = {}) => labDisplay.saveProfile(payload));
   ipcMain.handle('labdisplay:deleteProfile', async (_event, payload = {}) => labDisplay.deleteProfile(payload));
   ipcMain.handle('labdisplay:applyProfile', async (_event, payload = {}) => labDisplay.applyProfile(payload));

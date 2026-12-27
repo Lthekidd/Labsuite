@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.10.57 - 2026-12-28
+
+### LabDisplay: Stable Monitor Memory, Order/Refresh Preservation & PowerToys-Style Zone Layouts
+
+- **Persistent Monitor Slot Numbers & Home Layout Memory**:
+  - Fixed colliding monitor numbers (`#3` / `Displays 3 + 3`) when disabling a monitor: each physical monitor now keeps a unique, stable slot number (`1, 2, 3`) across ON/OFF switches, plus a **# Left → Right** re-number button.
+  - Added per-monitor hardware memory + **All-Monitors Home Layout** (`Lock Home Layout` / `Restore All Home`) so turning off a monitor never drops its `240Hz` refresh rate, `90°` portrait rotation, primary status, or left-to-right desk order when re-enabled.
+  - Automatically collapses horizontal gaps when disabling a center monitor so remaining displays stay cleanly edge-to-edge without scrambling cursor movement order.
+- **PowerToys FancyZones-Style Monitor Zone Layouts**:
+  - Added a new **Zone Layouts** tab where each monitor remembers its own zone template (`2/3 Columns`, `Priority Grid`, `Focus + Stack`, `2/3 Rows` for vertical monitors, `2×2 Grid`, `Full Work Area`) and per-zone window/app assignments.
+  - Includes **Tile Monitor**, **Snap Assigned**, **Snap All Monitors**, optional global hotkey, and optional auto-snap after switching monitor combinations.
+
 ## 2.10.56 - 2026-12-28
 
 ### LabDisplay: Vertical / Portrait Monitor Bounds & Canvas Alignment Fix

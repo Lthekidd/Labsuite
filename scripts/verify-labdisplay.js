@@ -52,6 +52,12 @@ async function main() {
     'labdisplay:confirmTopology',
     'labdisplay:revertTopology',
     'labdisplay:applyCombo',
+    'labdisplay:saveHomeLayout',
+    'labdisplay:restoreHomeLayout',
+    'labdisplay:renumberMonitors',
+    'labdisplay:saveZoneLayout',
+    'labdisplay:getWindows',
+    'labdisplay:snapZones',
     'labdisplay:saveProfile',
     'labdisplay:deleteProfile',
     'labdisplay:applyProfile',
@@ -83,12 +89,49 @@ async function main() {
   assert.ok(tray.includes("label: 'LabDisplay'"), 'tray.js must integrate LabDisplay submenu');
   console.log('[PASS] IPC contract & UI integration verified');
 
-  // Verify safety guard in labDisplay.js without requiring Electron runtime
+  // Verify safety guard & pure combo/zone helpers
   const labDisplaySrc = fs.readFileSync(path.join(root, 'main', 'labDisplay.js'), 'utf8');
   assert.ok(labDisplaySrc.includes('At least one monitor must remain enabled.'), 'Safety guard must prevent disabling all monitors');
   assert.ok(labDisplaySrc.includes('AUTO_REVERT_MS = 15000'), '15-second auto-revert safety timeout must be configured');
   assert.ok(labDisplaySrc.includes('powerSaveBlocker'), 'Awake feature must use Electron powerSaveBlocker');
-  console.log('[PASS] Safety & zero-overhead invariants verified');
+
+  // Test 3-monitor combo ordering, gap collapsing & 240Hz / 90deg memory preservation
+  const labDisplay = require('../main/labDisplay');
+  const mon1 = { key: 'dp-left', displayNumber: 1, active: false, bounds: { x: 0, y: 0, width: 1440, height: 2560 }, refreshRateHz: 60 };
+  const mon2 = { key: 'dp-mid', displayNumber: 2, active: false, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, refreshRateHz: 60 };
+  const mon3 = { key: 'hdmi-right', displayNumber: 3, active: true, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, refreshRateHz: 60 };
+  const home = {
+    'dp-left': { key: 'dp-left', x: -1440, y: -1319, width: 1440, height: 2560, sourceWidth: 2560, sourceHeight: 1440, refreshHz: 60, refreshNumerator: 60000, refreshDenominator: 1000, rotation: 90, dpiPercent: 100, isPrimary: false },
+    'dp-mid': { key: 'dp-mid', x: 0, y: 0, width: 1920, height: 1080, sourceWidth: 1920, sourceHeight: 1080, refreshHz: 240, refreshNumerator: 240000, refreshDenominator: 1000, rotation: 0, dpiPercent: 100, isPrimary: true },
+    'hdmi-right': { key: 'hdmi-right', x: 1920, y: -360, width: 2560, height: 1440, sourceWidth: 2560, sourceHeight: 1440, refreshHz: 60, refreshNumerator: 60000, refreshDenominator: 1000, rotation: 0, dpiPercent: 100, isPrimary: false }
+  };
+
+  // Case A: Turn off middle 240Hz monitor -> Left + Right must touch with zero gap and preserve Left < Right order
+  const pair13 = labDisplay._internal.buildOrderedComboPayload([mon1, mon2, mon3], new Set(['dp-left', 'hdmi-right']), home, {});
+  const pLeft = pair13.find(m => m.key === 'dp-left');
+  const pMid = pair13.find(m => m.key === 'dp-mid');
+  const pRight = pair13.find(m => m.key === 'hdmi-right');
+  assert.strictEqual(pMid.enabled, false, 'Middle monitor must be disabled');
+  assert.strictEqual(pLeft.rotation, 90, 'Left vertical monitor must preserve 90deg rotation');
+  assert.strictEqual(pLeft.x + pLeft.width, pRight.x, 'Left and Right monitors must touch edge-to-edge with zero gap');
+  assert.ok(pLeft.x < pRight.x, 'Left monitor must stay to the left of Right monitor');
+
+  // Case B: Turn All 3 back on -> Middle monitor must restore at (0,0), Primary, 240Hz!
+  const all3 = labDisplay._internal.buildOrderedComboPayload([mon1, mon2, mon3], new Set(['dp-left', 'dp-mid', 'hdmi-right']), home, {});
+  const aLeft = all3.find(m => m.key === 'dp-left');
+  const aMid = all3.find(m => m.key === 'dp-mid');
+  const aRight = all3.find(m => m.key === 'hdmi-right');
+  assert.strictEqual(aMid.isPrimary, true, 'Middle monitor must restore Primary status');
+  assert.strictEqual(aMid.refreshHz, 240, 'Middle monitor must restore 240Hz refresh rate');
+  assert.strictEqual(aMid.x, 0, 'Middle monitor must restore at x=0');
+  assert.strictEqual(aLeft.x, -1440, 'Left vertical monitor must restore at x=-1440');
+  assert.strictEqual(aRight.x, 1920, 'Right monitor must restore at x=1920');
+
+  // Test FancyZones-style zone rect calculation on vertical monitor
+  const vZones = labDisplay._internal.computeZonePixelRects({ x: -1440, y: -1319, width: 1440, height: 2560 }, 'rows-3', 8);
+  assert.strictEqual(vZones.length, 3, 'rows-3 template must generate 3 vertical stacked zones');
+  assert.ok(vZones[0].y < vZones[1].y && vZones[1].y < vZones[2].y, 'Vertical zones must stack top-to-bottom');
+  console.log('[PASS] Safety, 3-monitor combo memory (240Hz/90deg/order), and FancyZones layout math verified');
 
   console.log('LabDisplay verification suite passed!');
 }

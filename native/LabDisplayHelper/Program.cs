@@ -535,6 +535,9 @@ namespace LabDisplayHelper
                     case "restore-windows":
                         result = HandleRestoreWindows();
                         break;
+                    case "snap-windows":
+                        result = HandleSnapWindows();
+                        break;
                     case "gather-windows":
                         result = HandleGatherWindows();
                         break;
@@ -1273,15 +1276,22 @@ namespace LabDisplayHelper
                 return ((int)aBounds["y"]).CompareTo((int)bBounds["y"]);
             });
 
-            // Assign clean UI display index if inactive displays had 0
-            int fallbackIdx = 1;
+            // Assign unique UI display index to inactive displays using lowest unused integer
+            var usedNumbers = new HashSet<int>();
+            foreach (var d in displays)
+            {
+                int n = (int)d["displayNumber"];
+                if (n > 0) usedNumbers.Add(n);
+            }
+            int nextFree = 1;
             foreach (var d in displays)
             {
                 if ((int)d["displayNumber"] <= 0)
                 {
-                    d["displayNumber"] = fallbackIdx;
+                    while (usedNumbers.Contains(nextFree)) nextFree++;
+                    d["displayNumber"] = nextFree;
+                    usedNumbers.Add(nextFree);
                 }
-                fallbackIdx++;
             }
 
             var response = new Dictionary<string, object>
@@ -1944,10 +1954,14 @@ namespace LabDisplayHelper
                     { "processName", procName },
                     { "title", title },
                     { "showCmd", wp.showCmd },
-                    { "x", wp.rcNormalPosition.left },
-                    { "y", wp.rcNormalPosition.top },
-                    { "width", wp.rcNormalPosition.right - wp.rcNormalPosition.left },
-                    { "height", wp.rcNormalPosition.bottom - wp.rcNormalPosition.top }
+                    { "x", rc.left },
+                    { "y", rc.top },
+                    { "width", rc.right - rc.left },
+                    { "height", rc.bottom - rc.top },
+                    { "normalX", wp.rcNormalPosition.left },
+                    { "normalY", wp.rcNormalPosition.top },
+                    { "normalWidth", wp.rcNormalPosition.right - wp.rcNormalPosition.left },
+                    { "normalHeight", wp.rcNormalPosition.bottom - wp.rcNormalPosition.top }
                 });
                 return true;
             }, IntPtr.Zero);
@@ -2003,6 +2017,57 @@ namespace LabDisplayHelper
             }
 
             return new Dictionary<string, object> { { "ok", true }, { "restoredCount", restoredCount } };
+        }
+
+        static Dictionary<string, object> HandleSnapWindows()
+        {
+            string raw = Console.In.ReadToEnd();
+            var list = Json.Deserialize<System.Collections.ArrayList>(raw);
+            var current = EnumAppWindows();
+            int snappedCount = 0;
+
+            foreach (var obj in list)
+            {
+                var req = (Dictionary<string, object>)obj;
+                long reqHwnd = req.ContainsKey("hwnd") ? Convert.ToInt64(req["hwnd"]) : 0;
+                string reqProc = req.ContainsKey("processName") ? (req["processName"] ?? "").ToString() : "";
+                string reqTitle = req.ContainsKey("title") ? (req["title"] ?? "").ToString() : "";
+
+                var target = reqHwnd != 0 ? current.Find(w => Convert.ToInt64(w["hwnd"]) == reqHwnd) : null;
+                if (target == null && !string.IsNullOrEmpty(reqProc))
+                {
+                    target = current.Find(w =>
+                        string.Equals((w["processName"] ?? "").ToString(), reqProc, StringComparison.OrdinalIgnoreCase) &&
+                        (string.IsNullOrEmpty(reqTitle) || string.Equals((w["title"] ?? "").ToString(), reqTitle, StringComparison.OrdinalIgnoreCase))
+                    );
+                    if (target == null)
+                    {
+                        target = current.Find(w => string.Equals((w["processName"] ?? "").ToString(), reqProc, StringComparison.OrdinalIgnoreCase));
+                    }
+                }
+                if (target == null) continue;
+
+                IntPtr hWnd = new IntPtr(Convert.ToInt64(target["hwnd"]));
+                int zx = Convert.ToInt32(req["x"]);
+                int zy = Convert.ToInt32(req["y"]);
+                int zw = Math.Max(160, Convert.ToInt32(req["width"]));
+                int zh = Math.Max(120, Convert.ToInt32(req["height"]));
+
+                var wp = new WINDOWPLACEMENT();
+                wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+                if (GetWindowPlacement(hWnd, ref wp))
+                {
+                    wp.showCmd = 1; // SW_SHOWNORMAL so maximized/minimized windows snap into exact zone bounds
+                    wp.rcNormalPosition = new RECT { left = zx, top = zy, right = zx + zw, bottom = zy + zh };
+                    if (SetWindowPlacement(hWnd, ref wp))
+                    {
+                        SetWindowPos(hWnd, IntPtr.Zero, zx, zy, zw, zh, SWP_NOZORDER | SWP_NOACTIVATE);
+                        snappedCount++;
+                    }
+                }
+            }
+
+            return new Dictionary<string, object> { { "ok", true }, { "snappedCount", snappedCount } };
         }
 
         static Dictionary<string, object> HandleGatherWindows()

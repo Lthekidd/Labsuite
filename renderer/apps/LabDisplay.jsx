@@ -233,6 +233,8 @@ export default function LabDisplay({ active = true }) {
   const [ddcValues, setDdcValues] = useState({});
   const [syncBrightness, setSyncBrightness] = useState(75);
   const [gammaDrafts, setGammaDrafts] = useState({});
+  const [openWindows, setOpenWindows] = useState([]);
+  const [activeZoneIdx, setActiveZoneIdx] = useState(0);
 
   const showNotice = useCallback((msg) => {
     setNotice(msg);
@@ -264,6 +266,19 @@ export default function LabDisplay({ active = true }) {
       setGammaDrafts(nextState.gammaStates);
     }
   }, []);
+
+  const refreshOpenWindows = useCallback(async () => {
+    try {
+      const res = await ipcRenderer?.invoke('labdisplay:getWindows');
+      if (Array.isArray(res?.windows)) setOpenWindows(res.windows);
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => {
+    if (active && subTab === 'zones') {
+      refreshOpenWindows();
+    }
+  }, [active, subTab, refreshOpenWindows]);
 
   const refreshState = useCallback(async ({ force = true } = {}) => {
     try {
@@ -912,6 +927,9 @@ export default function LabDisplay({ active = true }) {
           <button type="button" onClick={() => setSubTab('topology')} style={pillBtnStyle(subTab === 'topology')}>
             <Monitor size={15} /> Topology & Profiles
           </button>
+          <button type="button" onClick={() => setSubTab('zones')} style={pillBtnStyle(subTab === 'zones')}>
+            <Layout size={15} /> Zone Layouts
+          </button>
           <button type="button" onClick={() => setSubTab('inspector')} style={pillBtnStyle(subTab === 'inspector')}>
             <Gauge size={15} /> Inspector & Modes
           </button>
@@ -934,34 +952,97 @@ export default function LabDisplay({ active = true }) {
                 <div>
                   <div style={{ fontSize: '15px', fontWeight: 800 }}>Monitor Arrangement & Power</div>
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Drag active monitors to align edges, toggle monitors ON/OFF individually, or change your primary display.
+                    Drag active monitors to align edges, toggle monitors ON/OFF individually, or lock your All-Monitors Home Layout.
                   </div>
                 </div>
-                {draftDirty && (
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={busy}
-                      onClick={() => {
-                        setDraft(buildDraftFromDisplays(displays));
-                        setDraftDirty(false);
-                      }}
-                      style={{ height: '34px', padding: '0 14px', fontSize: '12.5px' }}
-                    >
-                      Discard
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy}
-                      onClick={handleApplyDraft}
-                      style={{ height: '34px', padding: '0 16px', fontSize: '12.5px', fontWeight: 700 }}
-                    >
-                      Apply Layout
-                    </button>
-                  </div>
-                )}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                  {!draftDirty && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const next = await ipcRenderer?.invoke('labdisplay:saveHomeLayout', {});
+                            syncLocalFromState(next, false);
+                            showNotice('Locked current active layout (positions, 240Hz/Hz, rotation) as Home Layout.');
+                          } catch (err) {
+                            setError(err.message);
+                          } finally { setBusy(false); }
+                        }}
+                        title="Save your current monitor order, coordinates, refresh rates, and rotation as the Home baseline"
+                        style={{ height: '32px', padding: '0 11px', fontSize: '11.5px' }}
+                      >
+                        <FloppyDisk size={13} /> Lock Home Layout
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const next = await ipcRenderer?.invoke('labdisplay:restoreHomeLayout');
+                            syncLocalFromState(next, true);
+                            showNotice('Restored All-Monitors Home Layout.');
+                          } catch (err) {
+                            setError(err.message);
+                          } finally { setBusy(false); }
+                        }}
+                        title="Re-enable all monitors in their exact saved Home Layout order & refresh rates"
+                        style={{ height: '32px', padding: '0 11px', fontSize: '11.5px' }}
+                      >
+                        Restore All Home
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const next = await ipcRenderer?.invoke('labdisplay:renumberMonitors');
+                            syncLocalFromState(next, true);
+                            showNotice('Re-numbered displays 1 → N left-to-right.');
+                          } catch (err) {
+                            setError(err.message);
+                          } finally { setBusy(false); }
+                        }}
+                        title="Assign stable display numbers 1, 2, 3 from left to right"
+                        style={{ height: '32px', padding: '0 11px', fontSize: '11.5px' }}
+                      >
+                        # Left → Right
+                      </button>
+                    </>
+                  )}
+                  {draftDirty && (
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          setDraft(buildDraftFromDisplays(displays));
+                          setDraftDirty(false);
+                        }}
+                        style={{ height: '34px', padding: '0 14px', fontSize: '12.5px' }}
+                      >
+                        Discard
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={handleApplyDraft}
+                        style={{ height: '34px', padding: '0 16px', fontSize: '12.5px', fontWeight: 700 }}
+                      >
+                        Apply Layout
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 2D Canvas */}
@@ -1164,6 +1245,9 @@ export default function LabDisplay({ active = true }) {
                         {full?.hdr?.enabled && (
                           <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd' }}>HDR</span>
                         )}
+                        {(mon.rotation === 90 || mon.rotation === 270 || mon.height > mon.width) && (
+                          <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', background: 'rgba(56, 189, 248, 0.16)', color: '#7dd3fc' }}>Portrait</span>
+                        )}
                         {mon.enabled && (
                           <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginLeft: 'auto' }}>
                             ({mon.x}, {mon.y}) · {mon.dpiPercent}%
@@ -1364,6 +1448,317 @@ export default function LabDisplay({ active = true }) {
             </div>
           </div>
         )}
+
+        {/* ════════════════════════════════════════════════════════════════════ */}
+        {/* TAB 1B: ZONE LAYOUTS (POWERTOYS FANCYZONES-STYLE PER MONITOR)        */}
+        {/* ════════════════════════════════════════════════════════════════════ */}
+        {subTab === 'zones' && (() => {
+          const templates = state?.zoneTemplates || [];
+          const zoneLayouts = state?.zoneLayouts || {};
+          const mon = selectedDisplay || displays[0];
+          const monCfg = (mon && zoneLayouts[mon.key]) || { templateId: 'none', gapPx: 8, assignments: [] };
+          const currentTemplate = templates.find(t => t.id === monCfg.templateId) || templates[0] || { id: 'none', name: 'Freeform', rects: [] };
+          const isPortraitMon = mon && (mon.rotation === 90 || mon.rotation === 270 || (mon.bounds?.height > mon.bounds?.width));
+          const previewW = isPortraitMon ? 190 : 340;
+          const previewH = isPortraitMon ? 320 : 195;
+
+          const updateMonZoneCfg = async (updates) => {
+            if (!mon) return;
+            const nextCfg = { ...monCfg, ...updates };
+            try {
+              const nextState = await ipcRenderer?.invoke('labdisplay:saveZoneLayout', {
+                monitorKey: mon.key,
+                templateId: nextCfg.templateId,
+                gapPx: nextCfg.gapPx,
+                assignments: nextCfg.assignments
+              });
+              syncLocalFromState(nextState, false);
+            } catch (err) {
+              setError(err.message);
+            }
+          };
+
+          const setZoneAssignment = (zoneIndex, processName, title = '') => {
+            const others = (monCfg.assignments || []).filter(a => a.zoneIndex !== zoneIndex);
+            const nextAssignments = processName
+              ? [...others, { zoneIndex, processName, title }]
+              : others;
+            updateMonZoneCfg({ assignments: nextAssignments });
+          };
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {displays.map(d => {
+                    const hasLayout = zoneLayouts[d.key]?.templateId && zoneLayouts[d.key].templateId !== 'none';
+                    return (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => { setSelectedKey(d.key); setActiveZoneIdx(0); }}
+                        style={pillBtnStyle(mon?.key === d.key)}
+                      >
+                        <Monitor size={14} />
+                        #{d.displayNumber} {d.friendlyName}
+                        {hasLayout && <span style={{ fontSize: '10px', color: '#34d399' }}>●</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={refreshOpenWindows}
+                    style={{ height: '32px', padding: '0 12px', fontSize: '12px' }}
+                  >
+                    <ArrowsClockwise size={14} /> Refresh Windows
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      const res = await ipcRenderer?.invoke('labdisplay:snapZones', { autoTileUnassigned: true });
+                      showNotice(`Snapped ${res?.snappedCount || 0} window(s) across configured monitor layouts.`);
+                    }}
+                    style={{ height: '32px', padding: '0 14px', fontSize: '12px', fontWeight: 700 }}
+                  >
+                    Snap All Monitors
+                  </button>
+                </div>
+              </div>
+
+              {mon && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+                  {/* Template Selector */}
+                  <div style={cardStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 800 }}>Monitor #{mon.displayNumber} Zone Template</div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                          Remembered per monitor ({mon.bounds?.width}×{mon.bounds?.height}{isPortraitMon ? ' Portrait' : ''}).
+                        </div>
+                      </div>
+                      <select
+                        value={monCfg.gapPx ?? 8}
+                        onChange={e => updateMonZoneCfg({ gapPx: Number(e.target.value) })}
+                        style={{ height: '30px', padding: '0 8px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.28)', color: 'var(--text-primary)', fontSize: '12px' }}
+                        title="Zone padding gap"
+                      >
+                        {[0, 4, 8, 12, 16].map(g => (
+                          <option key={g} value={g}>{g}px gap</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(125px, 1fr))', gap: '10px' }}>
+                      {templates.map(tpl => {
+                        const selected = monCfg.templateId === tpl.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => { updateMonZoneCfg({ templateId: tpl.id }); setActiveZoneIdx(0); }}
+                            style={{
+                              padding: '10px',
+                              borderRadius: '10px',
+                              border: selected ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
+                              background: selected ? 'var(--accent-primary-alpha)' : 'rgba(0,0,0,0.22)',
+                              color: 'var(--text-primary)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '6px'
+                            }}
+                          >
+                            <div style={{
+                              position: 'relative',
+                              width: '100%',
+                              height: '46px',
+                              borderRadius: '6px',
+                              background: 'rgba(0,0,0,0.35)',
+                              border: '1px solid rgba(255,255,255,0.08)',
+                              overflow: 'hidden'
+                            }}>
+                              {tpl.rects.length === 0 ? (
+                                <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', fontSize: '10px', color: 'var(--text-muted)' }}>None</div>
+                              ) : tpl.rects.map((r, i) => (
+                                <div
+                                  key={i}
+                                  style={{
+                                    position: 'absolute',
+                                    left: `calc(${r.x * 100}% + 2px)`,
+                                    top: `calc(${r.y * 100}% + 2px)`,
+                                    width: `calc(${r.w * 100}% - 4px)`,
+                                    height: `calc(${r.h * 100}% - 4px)`,
+                                    borderRadius: '3px',
+                                    background: selected ? 'rgba(56, 189, 248, 0.3)' : 'rgba(255,255,255,0.1)',
+                                    border: '1px solid rgba(255,255,255,0.22)',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    fontSize: '9px',
+                                    fontWeight: 800
+                                  }}
+                                >
+                                  {i + 1}
+                                </div>
+                              ))}
+                            </div>
+                            <div style={{ fontSize: '11.5px', fontWeight: 700 }}>{tpl.name}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Interactive Preview & Remembered Window Assignments */}
+                  <div style={cardStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 800 }}>Remembered Window-to-Zone Layout</div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                          Assign apps to zones on #{mon.displayNumber}, or auto-tile open windows on this screen.
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          disabled={busy || !mon.active || currentTemplate.rects.length === 0}
+                          onClick={async () => {
+                            const res = await ipcRenderer?.invoke('labdisplay:snapZones', { monitorKey: mon.key, autoTileUnassigned: false });
+                            showNotice(`Snapped ${res?.snappedCount || 0} assigned window(s) on #${mon.displayNumber}.`);
+                          }}
+                          style={{ height: '30px', padding: '0 10px', fontSize: '11.5px' }}
+                        >
+                          Snap Assigned
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy || !mon.active || currentTemplate.rects.length === 0}
+                          onClick={async () => {
+                            const res = await ipcRenderer?.invoke('labdisplay:snapZones', { monitorKey: mon.key, autoTileUnassigned: true });
+                            showNotice(`Tiled ${res?.snappedCount || 0} window(s) into zones on #${mon.displayNumber}.`);
+                          }}
+                          style={{ height: '30px', padding: '0 12px', fontSize: '11.5px', fontWeight: 700 }}
+                        >
+                          Tile Monitor
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-start' }}>
+                      <div style={{
+                        position: 'relative',
+                        width: `${previewW}px`,
+                        height: `${previewH}px`,
+                        borderRadius: '10px',
+                        border: '1px solid var(--border-color)',
+                        background: 'rgba(0,0,0,0.35)',
+                        flexShrink: 0
+                      }}>
+                        {currentTemplate.rects.length === 0 ? (
+                          <div style={{ height: '100%', display: 'grid', placeItems: 'center', fontSize: '12px', color: 'var(--text-muted)', padding: '16px', textAlign: 'center' }}>
+                            Choose a zone template on the left to enable remembered layouts for #{mon.displayNumber}.
+                          </div>
+                        ) : currentTemplate.rects.map((r, idx) => {
+                          const assigned = (monCfg.assignments || []).find(a => a.zoneIndex === idx);
+                          const isSel = activeZoneIdx === idx;
+                          return (
+                            <div
+                              key={idx}
+                              onClick={() => setActiveZoneIdx(idx)}
+                              style={{
+                                position: 'absolute',
+                                left: `calc(${r.x * 100}% + 4px)`,
+                                top: `calc(${r.y * 100}% + 4px)`,
+                                width: `calc(${r.w * 100}% - 8px)`,
+                                height: `calc(${r.h * 100}% - 8px)`,
+                                borderRadius: '8px',
+                                border: isSel ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.2)',
+                                background: isSel ? 'rgba(56, 189, 248, 0.18)' : 'rgba(16, 185, 129, 0.1)',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                padding: '6px',
+                                textAlign: 'center'
+                              }}
+                            >
+                              <div style={{ fontSize: '14px', fontWeight: 900 }}>Zone {idx + 1}</div>
+                              <div style={{ fontSize: '10.5px', color: assigned ? '#86efac' : 'var(--text-muted)', marginTop: '2px', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {assigned ? assigned.processName : 'Unassigned'}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {currentTemplate.rects.length > 0 && (
+                        <div style={{ flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {currentTemplate.rects.map((_r, idx) => {
+                            const assigned = (monCfg.assignments || []).find(a => a.zoneIndex === idx);
+                            const uniqueApps = [...new Set(openWindows.map(w => w.processName).filter(Boolean))].sort();
+                            if (assigned?.processName && !uniqueApps.includes(assigned.processName)) {
+                              uniqueApps.unshift(assigned.processName);
+                            }
+                            return (
+                              <div key={idx} style={{ ...subCardStyle, padding: '8px 10px', borderColor: activeZoneIdx === idx ? 'rgba(56,189,248,0.45)' : 'var(--border-color)' }}>
+                                <div style={{ fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>Zone {idx + 1} App</div>
+                                <select
+                                  value={assigned?.processName || ''}
+                                  onChange={e => setZoneAssignment(idx, e.target.value)}
+                                  style={{ width: '100%', height: '30px', padding: '0 8px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.28)', color: 'var(--text-primary)', fontSize: '12px' }}
+                                >
+                                  <option value="">— Auto-tile any window —</option>
+                                  {uniqueApps.map(proc => (
+                                    <option key={proc} value={proc}>{proc}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Zone Hotkey & Auto-Snap Preference */}
+                    <div style={{ ...subCardStyle, marginTop: '14px', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(state?.settings?.autoSnapZonesOnSwitch)}
+                          onChange={e => handleUpdateSetting({ autoSnapZonesOnSwitch: e.target.checked })}
+                        />
+                        <span>Auto-snap zone layouts when switching monitor profiles/combos</span>
+                      </label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', fontWeight: 700 }}>Snap All Hotkey:</span>
+                        <input
+                          type="text"
+                          readOnly
+                          value={state?.settings?.zoneLayoutHotkey || ''}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Backspace' || e.key === 'Delete') { handleUpdateSetting({ zoneLayoutHotkey: '' }); return; }
+                            const combo = recordShortcutString(e);
+                            if (combo) handleUpdateSetting({ zoneLayoutHotkey: combo });
+                          }}
+                          placeholder="e.g. Ctrl+Alt+Z"
+                          style={{ width: '140px', height: '30px', padding: '0 8px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.28)', color: 'var(--text-primary)', fontSize: '11.5px' }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* ════════════════════════════════════════════════════════════════════ */}
         {/* TAB 2: INSPECTOR & MODES                                             */}
