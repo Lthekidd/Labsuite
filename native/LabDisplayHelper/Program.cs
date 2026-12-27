@@ -1594,8 +1594,10 @@ namespace LabDisplayHelper
 
                 chosenPath.flags = DISPLAYCONFIG_PATH_ACTIVE;
                 if (chosenPath.targetInfo.scaling == 0) chosenPath.targetInfo.scaling = 128; // PREFERRED
+                if (chosenPath.targetInfo.scanLineOrdering == 0) chosenPath.targetInfo.scanLineOrdering = 1; // PROGRESSIVE
 
                 int rotDeg = r.ContainsKey("rotation") ? Convert.ToInt32(r["rotation"]) : RotationToDegrees(chosenPath.targetInfo.rotation);
+                if (rotDeg == 0 && chosenPath.targetInfo.rotation == 0) rotDeg = 0;
                 chosenPath.targetInfo.rotation = DegreesToRotation(rotDeg);
 
                 uint reqWidth = r.ContainsKey("sourceWidth") && Convert.ToUInt32(r["sourceWidth"]) > 0
@@ -1672,13 +1674,105 @@ namespace LabDisplayHelper
 
             if (rc != 0)
             {
-                // Retry allowing Windows to resolve refresh rate if exact rational was rejected
+                // Retry 1: clear explicit refresh rate & use IDENTITY scaling so Windows resolves timing
                 for (int i = 0; i < pathArr.Length; i++)
                 {
                     pathArr[i].targetInfo.refreshRate = new DISPLAYCONFIG_RATIONAL { Numerator = 0, Denominator = 0 };
                     pathArr[i].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                    if (pathArr[i].targetInfo.scaling == 128) pathArr[i].targetInfo.scaling = 1;
                 }
                 rc = SetDisplayConfig((uint)pathArr.Length, pathArr, (uint)modeArr.Length, modeArr, sdcFlags);
+            }
+
+            if (rc != 0)
+            {
+                // Retry 2 (2-step wake-up): enable all desired paths with zero supplied modes so Windows initializes disabled pipelines, then apply layout/rotation/Hz
+                var wakePaths = new DISPLAYCONFIG_PATH_INFO[pathArr.Length];
+                for (int i = 0; i < pathArr.Length; i++)
+                {
+                    wakePaths[i] = pathArr[i];
+                    wakePaths[i].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                    wakePaths[i].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                    wakePaths[i].targetInfo.refreshRate = new DISPLAYCONFIG_RATIONAL { Numerator = 0, Denominator = 0 };
+                    wakePaths[i].targetInfo.rotation = 1; // IDENTITY
+                    wakePaths[i].targetInfo.scaling = 128; // PREFERRED
+                    wakePaths[i].targetInfo.scanLineOrdering = 0;
+                }
+                rc = SetDisplayConfig((uint)wakePaths.Length, wakePaths, 0, null, sdcFlags);
+                if (rc == 0)
+                {
+                    // Now that all requested targets are active, apply requested positions, rotation, and refresh rates
+                    DISPLAYCONFIG_PATH_INFO[] activePaths;
+                    DISPLAYCONFIG_MODE_INFO[] activeModes;
+                    if (QueryAllPaths(out activePaths, out activeModes))
+                    {
+                        var activeMap = new Dictionary<string, DISPLAYCONFIG_PATH_INFO>(StringComparer.OrdinalIgnoreCase);
+                        for (int i = 0; i < activePaths.Length; i++)
+                        {
+                            var ap = activePaths[i];
+                            if ((ap.flags & DISPLAYCONFIG_PATH_ACTIVE) == 0) continue;
+                            var m = GetTargetDeviceName(ap.targetInfo.adapterId, ap.targetInfo.id);
+                            activeMap[TargetKey(ap.targetInfo.adapterId, ap.targetInfo.id, m.monitorDevicePath)] = ap;
+                        }
+
+                        var finalPaths = new List<DISPLAYCONFIG_PATH_INFO>();
+                        var finalModes = new List<DISPLAYCONFIG_MODE_INFO>();
+                        foreach (var r in enabledReqs)
+                        {
+                            string key = r["key"].ToString();
+                            if (!activeMap.ContainsKey(key)) continue;
+                            var fp = activeMap[key];
+                            int rotDeg2 = r.ContainsKey("rotation") ? Convert.ToInt32(r["rotation"]) : 0;
+                            fp.targetInfo.rotation = DegreesToRotation(rotDeg2);
+                            if (r.ContainsKey("refreshNumerator") && r.ContainsKey("refreshDenominator") && Convert.ToUInt32(r["refreshDenominator"]) > 0)
+                            {
+                                fp.targetInfo.refreshRate = new DISPLAYCONFIG_RATIONAL { Numerator = Convert.ToUInt32(r["refreshNumerator"]), Denominator = Convert.ToUInt32(r["refreshDenominator"]) };
+                            }
+                            else if (r.ContainsKey("refreshHz") && Convert.ToDouble(r["refreshHz"]) > 0)
+                            {
+                                uint hz2 = (uint)Math.Round(Convert.ToDouble(r["refreshHz"]));
+                                fp.targetInfo.refreshRate = new DISPLAYCONFIG_RATIONAL { Numerator = hz2 * 1000, Denominator = 1000 };
+                            }
+                            uint rw = r.ContainsKey("sourceWidth") && Convert.ToUInt32(r["sourceWidth"]) > 0 ? Convert.ToUInt32(r["sourceWidth"]) : (r.ContainsKey("width") ? Convert.ToUInt32(r["width"]) : 0);
+                            uint rh = r.ContainsKey("sourceHeight") && Convert.ToUInt32(r["sourceHeight"]) > 0 ? Convert.ToUInt32(r["sourceHeight"]) : (r.ContainsKey("height") ? Convert.ToUInt32(r["height"]) : 0);
+                            if (!(r.ContainsKey("sourceWidth") && Convert.ToUInt32(r["sourceWidth"]) > 0) && (rotDeg2 == 90 || rotDeg2 == 270) && rw > 0 && rh > 0 && rw < rh)
+                            {
+                                uint tmp2 = rw; rw = rh; rh = tmp2;
+                            }
+                            int rx = (r.ContainsKey("x") ? Convert.ToInt32(r["x"]) : 0) - originX;
+                            int ry = (r.ContainsKey("y") ? Convert.ToInt32(r["y"]) : 0) - originY;
+                            if (rw > 0 && rh > 0)
+                            {
+                                var sm2 = new DISPLAYCONFIG_MODE_INFO();
+                                sm2.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+                                sm2.id = fp.sourceInfo.id;
+                                sm2.adapterId = fp.sourceInfo.adapterId;
+                                sm2.union.sourceMode.width = rw;
+                                sm2.union.sourceMode.height = rh;
+                                sm2.union.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+                                sm2.union.sourceMode.position = new POINTL { x = rx, y = ry };
+                                fp.sourceInfo.modeInfoIdx = (uint)finalModes.Count;
+                                finalModes.Add(sm2);
+                            }
+                            fp.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                            finalPaths.Add(fp);
+                        }
+                        if (finalPaths.Count > 0)
+                        {
+                            var fpArr = finalPaths.ToArray();
+                            var fmArr = finalModes.ToArray();
+                            int rc2 = SetDisplayConfig((uint)fpArr.Length, fpArr, (uint)fmArr.Length, fmArr, sdcFlags);
+                            if (rc2 != 0)
+                            {
+                                for (int i = 0; i < fpArr.Length; i++)
+                                {
+                                    fpArr[i].targetInfo.refreshRate = new DISPLAYCONFIG_RATIONAL { Numerator = 0, Denominator = 0 };
+                                }
+                                SetDisplayConfig((uint)fpArr.Length, fpArr, (uint)fmArr.Length, fmArr, sdcFlags);
+                            }
+                        }
+                    }
+                }
             }
 
             if (rc != 0)

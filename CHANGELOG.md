@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.60 - 2026-12-28
+
+### LabDisplay: Reliable Turn-On Wake-Up & Pinned Alerts
+- Added a 2-step `SetDisplayConfig` wake-up fallback in `LabDisplayHelper.exe` (`HandleApplyTopology`) when re-enabling previously disconnected monitors, waking disabled CCD paths with Windows default modes before applying exact saved position, portrait/landscape orientation, and refresh rate.
+- Set progressive scanline ordering and identity scaling retry fallbacks in `SetDisplayConfig` to prevent driver rejections when turning monitors back on.
+- Pinned LabDisplay's header, 15-second keep/revert banner, error/notice alerts, and tab bar above the scroll area so errors and rollback prompts are never hidden off-screen.
+
 ## 2.10.59 - 2026-12-28
 
 ### LabDisplay: Instant Monitor Power Switches & Protected Home Layout Memory

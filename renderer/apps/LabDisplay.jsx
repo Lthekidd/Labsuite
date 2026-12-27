@@ -805,10 +805,11 @@ export default function LabDisplay({ active = true }) {
   const activeCount = displays.filter(d => d.active).length;
 
   return (
-    <div style={{ padding: '24px 28px', height: '100%', overflowY: 'auto', color: 'var(--text-primary)' }}>
-      <div style={{ maxWidth: '1260px', margin: '0 auto' }}>
-        {/* ── Header ── */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '14px', marginBottom: '20px' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', color: 'var(--text-primary)' }}>
+      <div style={{ padding: '20px 28px 12px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-main)', flexShrink: 0 }}>
+        <div style={{ maxWidth: '1260px', margin: '0 auto' }}>
+          {/* ── Header ── */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '14px', marginBottom: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
             <div style={{
               width: '44px',
@@ -972,7 +973,7 @@ export default function LabDisplay({ active = true }) {
         )}
 
         {/* ── Sub-Navigation ── */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <button type="button" onClick={() => setSubTab('topology')} style={pillBtnStyle(subTab === 'topology')}>
             <Monitor size={15} /> Topology & Profiles
           </button>
@@ -989,6 +990,11 @@ export default function LabDisplay({ active = true }) {
             <Sparkle size={15} /> PowerToys & Utilities
           </button>
         </div>
+        </div>
+      </div>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: '18px 28px 28px' }}>
+        <div style={{ maxWidth: '1260px', margin: '0 auto' }}>
 
         {/* ════════════════════════════════════════════════════════════════════ */}
         {/* TAB 1: TOPOLOGY & PROFILES                                           */}
@@ -2427,6 +2433,7 @@ export default function LabDisplay({ active = true }) {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
