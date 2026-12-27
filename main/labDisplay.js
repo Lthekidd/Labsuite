@@ -451,6 +451,12 @@ function syncMemoryAndEnrichDisplays(rawDisplays, { updateHomeIfAllActive = fals
         y: allActive ? liveCfg.y : (prev.y !== undefined ? prev.y : liveCfg.y),
         isPrimary: allActive ? liveCfg.isPrimary : (prev.isPrimary !== undefined ? prev.isPrimary : liveCfg.isPrimary)
       };
+      if (home[d.key] && liveCfg.refreshHz > (home[d.key].refreshHz || 0)) {
+        home[d.key].refreshHz = liveCfg.refreshHz;
+        home[d.key].refreshNumerator = liveCfg.refreshNumerator;
+        home[d.key].refreshDenominator = liveCfg.refreshDenominator;
+        saveHomeLayoutMap(home);
+      }
       memoryChanged = true;
     } else {
       const remembered = home[d.key] || memory[d.key];
@@ -589,9 +595,10 @@ function clearPendingRevert() {
 }
 
 async function confirmTopology() {
+  const shouldUpdateHome = Boolean(pendingRevert?.shouldUpdateHome);
   clearPendingRevert();
   const res = await runHelper(['inspect']);
-  res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: true });
+  res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: shouldUpdateHome });
   cachedInspect = res;
   const state = buildPublicState(cachedInspect);
   broadcastStateChanged({ confirmed: true });
@@ -656,7 +663,7 @@ async function getState({ refresh = true } = {}) {
   return buildPublicState(cachedInspect);
 }
 
-async function applyTopology({ monitors, requireConfirm = true, windowsToRestore = null, updateHomeIfAllActive = false } = {}) {
+async function applyTopology({ monitors, requireConfirm = true, windowsToRestore = null, updateHomeIfAllActive = false, shouldUpdateHome = false } = {}) {
   if (!isSupported()) {
     throw new Error('Display topology control is only supported on Windows.');
   }
@@ -684,7 +691,7 @@ async function applyTopology({ monitors, requireConfirm = true, windowsToRestore
       });
     }, AUTO_REVERT_MS);
     timer.unref?.();
-    pendingRevert = { previousSnapshot, expiresAt, timer };
+    pendingRevert = { previousSnapshot, expiresAt, timer, shouldUpdateHome: Boolean(shouldUpdateHome) };
   }
 
   const settings = getSettings();
@@ -726,12 +733,13 @@ function buildOrderedComboPayload(allDisplays, keySet, home, memory) {
       const isPortrait = rotation === 90 || rotation === 270;
       const sourceWidth = saved.sourceWidth || d.sourceWidth || (isPortrait ? height : width);
       const sourceHeight = saved.sourceHeight || d.sourceHeight || (isPortrait ? width : height);
-      // Prefer the highest remembered/live refresh rate so an inactive monitor never drops to 60Hz
-      const refreshHz = (saved.refreshHz && saved.refreshHz > 0)
-        ? saved.refreshHz
-        : (d.refreshRateHz || 60);
-      const refreshNumerator = saved.refreshNumerator || (d.active ? d.refreshNumerator : 0) || 0;
-      const refreshDenominator = saved.refreshDenominator || (d.active ? d.refreshDenominator : 0) || 0;
+      // Prefer live refresh rate when active & higher (or saved when monitor was off) so 240Hz is never downgraded
+      const liveHz = d.active ? (d.refreshRateHz || 0) : 0;
+      const savedHz = saved.refreshHz || 0;
+      const useLiveTiming = liveHz > savedHz;
+      const refreshHz = useLiveTiming ? liveHz : (savedHz || liveHz || 60);
+      const refreshNumerator = useLiveTiming ? (d.refreshNumerator || 0) : (saved.refreshNumerator || (d.active ? d.refreshNumerator : 0) || 0);
+      const refreshDenominator = useLiveTiming ? (d.refreshDenominator || 0) : (saved.refreshDenominator || (d.active ? d.refreshDenominator : 0) || 0);
 
       return {
         key: d.key,

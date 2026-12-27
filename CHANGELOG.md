@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.10.59 - 2026-12-28
+
+### LabDisplay: Instant Monitor Power Switches & Protected Home Layout Memory
+
+- **Instant ON / OFF Monitor Power Toggles**:
+  - Clicking `ON` / `OFF` on any monitor card or `Turn On` in the disconnected dock now applies immediately using the remembered Home Layout instead of sitting in a pending UI draft.
+- **Protected Home Layout & Live Refresh Rate Preservation**:
+  - Prevented `confirmTopology()` from overwriting the saved Home Layout after subset switches, and ensured live active `240Hz` timings upgrade stale `60Hz` cached entries rather than getting downgraded.
+
 ## 2.10.58 - 2026-12-28
 
 ### LabDisplay: Fast DDC/CI Brightness, Vertical Zone Templates & Clean OS Shutdown

@@ -512,12 +512,42 @@ export default function LabDisplay({ active = true }) {
     try {
       const next = await ipcRenderer?.invoke('labdisplay:applyTopology', {
         monitors: draft,
-        requireConfirm: true
+        requireConfirm: true,
+        shouldUpdateHome: draft.every(m => m.enabled)
       });
       syncLocalFromState(next, true);
       showNotice('Display topology updated. Confirm within 15 seconds to keep changes.');
     } catch (err) {
       setError(err.message || 'Failed to apply display topology.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleMonitorPower = async (key) => {
+    const target = displays.find(d => d.key === key);
+    if (!target) return;
+    const activeKeys = displays.filter(d => d.active).map(d => d.key);
+    const nextKeys = target.active
+      ? activeKeys.filter(k => k !== key)
+      : [...activeKeys, key];
+
+    if (nextKeys.length === 0) {
+      setError('At least one monitor must stay enabled.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      const next = await ipcRenderer?.invoke('labdisplay:applyCombo', {
+        keys: nextKeys,
+        requireConfirm: true
+      });
+      syncLocalFromState(next, true);
+      showNotice(`${target.active ? 'Turned off' : 'Turned on'} #${target.displayNumber} (${target.friendlyName}). Confirm within 15s to keep.`);
+    } catch (err) {
+      setError(err.message || 'Failed to toggle monitor power.');
     } finally {
       setBusy(false);
     }
@@ -1135,7 +1165,8 @@ export default function LabDisplay({ active = true }) {
                     <button
                       key={mon.key}
                       type="button"
-                      onClick={() => toggleDraftMonitor(mon.key)}
+                      disabled={busy}
+                      onClick={() => handleToggleMonitorPower(mon.key)}
                       style={{
                         padding: '5px 11px',
                         borderRadius: '8px',
@@ -1200,7 +1231,8 @@ export default function LabDisplay({ active = true }) {
 
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); toggleDraftMonitor(mon.key); }}
+                          disabled={busy}
+                          onClick={(e) => { e.stopPropagation(); handleToggleMonitorPower(mon.key); }}
                           title={mon.enabled ? 'Turn off / disconnect this display' : 'Turn on this display'}
                           style={{
                             height: '28px',
