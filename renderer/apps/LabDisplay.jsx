@@ -235,6 +235,7 @@ export default function LabDisplay({ active = true }) {
   const [gammaDrafts, setGammaDrafts] = useState({});
   const [openWindows, setOpenWindows] = useState([]);
   const [activeZoneIdx, setActiveZoneIdx] = useState(0);
+  const sliderTimersRef = useRef({});
 
   const showNotice = useCallback((msg) => {
     setNotice(msg);
@@ -652,33 +653,49 @@ export default function LabDisplay({ active = true }) {
     }
   };
 
-  const handleSetBrightness = async (key, value) => {
-    setDdcValues(prev => ({ ...prev, [key]: { ...(prev[key] || {}), brightness: value } }));
-    try {
-      await ipcRenderer?.invoke('labdisplay:setBrightness', { key, value });
-    } catch (err) {
-      setError(err.message || 'Failed to adjust monitor brightness.');
+  const scheduleSliderCommit = useCallback((timerKey, fn, delayMs = 110) => {
+    if (sliderTimersRef.current[timerKey]) {
+      clearTimeout(sliderTimersRef.current[timerKey]);
     }
+    sliderTimersRef.current[timerKey] = setTimeout(() => {
+      delete sliderTimersRef.current[timerKey];
+      fn();
+    }, delayMs);
+  }, []);
+
+  const handleSetBrightness = (key, value) => {
+    setDdcValues(prev => ({ ...prev, [key]: { ...(prev[key] || {}), brightness: value } }));
+    scheduleSliderCommit(`b:${key}`, async () => {
+      try {
+        await ipcRenderer?.invoke('labdisplay:setBrightness', { key, value });
+      } catch (err) {
+        setError(err.message || 'Failed to adjust monitor brightness.');
+      }
+    });
   };
 
-  const handleSyncAllBrightness = async (value) => {
+  const handleSyncAllBrightness = (value, immediate = false) => {
     setSyncBrightness(value);
     const activeDdc = displays.filter(d => d.active && d.ddc?.supported);
     for (const d of activeDdc) {
       setDdcValues(prev => ({ ...prev, [d.key]: { ...(prev[d.key] || {}), brightness: value } }));
     }
-    await Promise.all(
-      activeDdc.map(d => ipcRenderer?.invoke('labdisplay:setBrightness', { key: d.key, value }).catch(() => {}))
-    );
+    scheduleSliderCommit('b:syncAll', async () => {
+      await Promise.all(
+        activeDdc.map(d => ipcRenderer?.invoke('labdisplay:setBrightness', { key: d.key, value }).catch(() => {}))
+      );
+    }, immediate ? 0 : 120);
   };
 
-  const handleSetContrast = async (key, value) => {
+  const handleSetContrast = (key, value) => {
     setDdcValues(prev => ({ ...prev, [key]: { ...(prev[key] || {}), contrast: value } }));
-    try {
-      await ipcRenderer?.invoke('labdisplay:setContrast', { key, value });
-    } catch (err) {
-      setError(err.message || 'Failed to adjust monitor contrast.');
-    }
+    scheduleSliderCommit(`c:${key}`, async () => {
+      try {
+        await ipcRenderer?.invoke('labdisplay:setContrast', { key, value });
+      } catch (err) {
+        setError(err.message || 'Failed to adjust monitor contrast.');
+      }
+    });
   };
 
   const handleSetInput = async (key, vcp) => {
@@ -690,23 +707,25 @@ export default function LabDisplay({ active = true }) {
     }
   };
 
-  const handleSetGamma = async (gdiDeviceName, changes, reset = false) => {
+  const handleSetGamma = (gdiDeviceName, changes, reset = false) => {
     if (!gdiDeviceName) return;
     const prev = gammaDrafts[gdiDeviceName] || { brightness: 1, warmth: 0, gamma: 1 };
     const next = reset ? { brightness: 1, warmth: 0, gamma: 1 } : { ...prev, ...changes };
     setGammaDrafts(g => ({ ...g, [gdiDeviceName]: next }));
-    try {
-      await ipcRenderer?.invoke('labdisplay:setGamma', {
-        gdiDeviceName,
-        brightness: next.brightness,
-        warmth: next.warmth,
-        gamma: next.gamma,
-        reset
-      });
-      if (reset) showNotice(`Reset color ramp on ${gdiDeviceName}.`);
-    } catch (err) {
-      setError(err.message || 'Failed to set color ramp.');
-    }
+    scheduleSliderCommit(`g:${gdiDeviceName}`, async () => {
+      try {
+        await ipcRenderer?.invoke('labdisplay:setGamma', {
+          gdiDeviceName,
+          brightness: next.brightness,
+          warmth: next.warmth,
+          gamma: next.gamma,
+          reset
+        });
+        if (reset) showNotice(`Reset color ramp on ${gdiDeviceName}.`);
+      } catch (err) {
+        setError(err.message || 'Failed to set color ramp.');
+      }
+    }, reset ? 0 : 80);
   };
 
   const handleAwake = async (mode, durationMinutes = 0) => {
@@ -1554,7 +1573,14 @@ export default function LabDisplay({ active = true }) {
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(125px, 1fr))', gap: '10px' }}>
-                      {templates.map(tpl => {
+                      {[...templates]
+                        .sort((a, b) => {
+                          if (!isPortraitMon) return 0;
+                          const ap = a.orientation === 'portrait' ? 0 : (a.orientation === 'any' ? 1 : 2);
+                          const bp = b.orientation === 'portrait' ? 0 : (b.orientation === 'any' ? 1 : 2);
+                          return ap - bp;
+                        })
+                        .map(tpl => {
                         const selected = monCfg.templateId === tpl.id;
                         return (
                           <button
@@ -1571,35 +1597,36 @@ export default function LabDisplay({ active = true }) {
                               textAlign: 'left',
                               display: 'flex',
                               flexDirection: 'column',
+                              alignItems: 'center',
                               gap: '6px'
                             }}
                           >
                             <div style={{
                               position: 'relative',
-                              width: '100%',
-                              height: '46px',
+                              width: isPortraitMon ? '40px' : '100%',
+                              height: isPortraitMon ? '62px' : '46px',
                               borderRadius: '6px',
                               background: 'rgba(0,0,0,0.35)',
                               border: '1px solid rgba(255,255,255,0.08)',
                               overflow: 'hidden'
                             }}>
                               {tpl.rects.length === 0 ? (
-                                <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', fontSize: '10px', color: 'var(--text-muted)' }}>None</div>
+                                <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', fontSize: '9px', color: 'var(--text-muted)' }}>None</div>
                               ) : tpl.rects.map((r, i) => (
                                 <div
                                   key={i}
                                   style={{
                                     position: 'absolute',
-                                    left: `calc(${r.x * 100}% + 2px)`,
-                                    top: `calc(${r.y * 100}% + 2px)`,
-                                    width: `calc(${r.w * 100}% - 4px)`,
-                                    height: `calc(${r.h * 100}% - 4px)`,
-                                    borderRadius: '3px',
+                                    left: `calc(${r.x * 100}% + 1.5px)`,
+                                    top: `calc(${r.y * 100}% + 1.5px)`,
+                                    width: `calc(${r.w * 100}% - 3px)`,
+                                    height: `calc(${r.h * 100}% - 3px)`,
+                                    borderRadius: '2px',
                                     background: selected ? 'rgba(56, 189, 248, 0.3)' : 'rgba(255,255,255,0.1)',
                                     border: '1px solid rgba(255,255,255,0.22)',
                                     display: 'grid',
                                     placeItems: 'center',
-                                    fontSize: '9px',
+                                    fontSize: '8.5px',
                                     fontWeight: 800
                                   }}
                                 >
@@ -1607,7 +1634,12 @@ export default function LabDisplay({ active = true }) {
                                 </div>
                               ))}
                             </div>
-                            <div style={{ fontSize: '11.5px', fontWeight: 700 }}>{tpl.name}</div>
+                            <div style={{ fontSize: '11px', fontWeight: 700, textAlign: 'center', width: '100%' }}>
+                              {tpl.name}
+                              {isPortraitMon && tpl.orientation === 'portrait' && (
+                                <div style={{ fontSize: '9.5px', color: '#7dd3fc', fontWeight: 600, marginTop: '2px' }}>Vertical Fit</div>
+                              )}
+                            </div>
                           </button>
                         );
                       })}
@@ -1983,7 +2015,7 @@ export default function LabDisplay({ active = true }) {
                     <button
                       key={p.val}
                       type="button"
-                      onClick={() => handleSyncAllBrightness(p.val)}
+                      onClick={() => handleSyncAllBrightness(p.val, true)}
                       style={pillBtnStyle(syncBrightness === p.val)}
                     >
                       {p.label}

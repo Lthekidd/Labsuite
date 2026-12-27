@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.10.58 - 2026-12-28
+
+### LabDisplay: Fast DDC/CI Brightness, Vertical Zone Templates & Clean OS Shutdown
+
+- **Fast, Non-Blocking DDC/CI Brightness & Contrast**:
+  - Replaced full display re-inspection inside `set-brightness` / `set-contrast` / `set-input` with a fast `QDC_ONLY_ACTIVE_PATHS` lookup.
+  - Added 110ms UI slider debouncing and backend request coalescing (`runCoalescedSlider`) so dragging brightness, contrast, or gamma sliders never spawns overlapping helper processes or times out.
+- **Vertical Monitor Zone Layouts**:
+  - Added dedicated vertical zone templates (`Top Main + 2 Bottom`, `2 Top + Bottom Main`, `4 Rows (Vertical)`) and portrait-proportioned template previews sorted to the top for vertical monitors.
+- **Clean Windows Shutdown Diagnostics**:
+  - Added `powerMonitor.on('shutdown')` cleanup in `main/index.js` and filtered Windows `0x40010004` (`DBG_TERMINATE_PROCESS`) shutdown kills so normal OS restarts/shutdowns do not generate false `uncleanExit` or `childProcessGone` crash reports.
+
 ## 2.10.57 - 2026-12-28
 
 ### LabDisplay: Stable Monitor Memory, Order/Refresh Preservation & PowerToys-Style Zone Layouts

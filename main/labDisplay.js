@@ -86,6 +86,37 @@ const ZONE_TEMPLATES = [
     ]
   },
   {
+    id: 'top-main-2bottom',
+    name: 'Top Main + 2 Bottom',
+    orientation: 'portrait',
+    rects: [
+      { x: 0, y: 0, w: 1, h: 0.6 },
+      { x: 0, y: 0.6, w: 0.5, h: 0.4 },
+      { x: 0.5, y: 0.6, w: 0.5, h: 0.4 }
+    ]
+  },
+  {
+    id: '2top-bottom-main',
+    name: '2 Top + Bottom Main',
+    orientation: 'portrait',
+    rects: [
+      { x: 0, y: 0, w: 0.5, h: 0.4 },
+      { x: 0.5, y: 0, w: 0.5, h: 0.4 },
+      { x: 0, y: 0.4, w: 1, h: 0.6 }
+    ]
+  },
+  {
+    id: 'rows-4',
+    name: '4 Rows (Vertical)',
+    orientation: 'portrait',
+    rects: [
+      { x: 0, y: 0, w: 1, h: 0.25 },
+      { x: 0, y: 0.25, w: 1, h: 0.25 },
+      { x: 0, y: 0.5, w: 1, h: 0.25 },
+      { x: 0, y: 0.75, w: 1, h: 0.25 }
+    ]
+  },
+  {
     id: 'grid-2x2',
     name: '2×2 Grid',
     orientation: 'any',
@@ -1094,16 +1125,66 @@ async function snapZones({ monitorKey = null, autoTileUnassigned = false } = {})
 
 // ── Hardware Brightness, Contrast, Input, Gamma ───────────────────────────────
 
+// Coalescing queue for rapid DDC/CI / gamma slider updates (prevents process storms)
+const coalescedSliderJobs = new Map();
+
+function runCoalescedSlider(jobKey, fn) {
+  let entry = coalescedSliderJobs.get(jobKey);
+  if (!entry) {
+    entry = { running: false, pendingFn: null, waiters: [] };
+    coalescedSliderJobs.set(jobKey, entry);
+  }
+  entry.pendingFn = fn;
+
+  return new Promise((resolve, reject) => {
+    entry.waiters.push({ resolve, reject });
+    if (entry.running) return;
+
+    const drain = async () => {
+      entry.running = true;
+      let lastRes = null;
+      let lastErr = null;
+      try {
+        while (entry.pendingFn) {
+          const nextFn = entry.pendingFn;
+          entry.pendingFn = null;
+          try {
+            lastRes = await nextFn();
+            lastErr = null;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+      } finally {
+        entry.running = false;
+        const waiters = entry.waiters.splice(0);
+        coalescedSliderJobs.delete(jobKey);
+        for (const w of waiters) {
+          if (lastErr) w.reject(lastErr);
+          else w.resolve(lastRes);
+        }
+      }
+    };
+    drain();
+  });
+}
+
 async function setBrightness({ key, value } = {}) {
-  const res = await runHelper(['set-brightness', '--key', String(key || ''), '--value', String(Math.round(Number(value) || 0))]);
-  cachedInspect = null;
-  return res;
+  const targetVal = Math.round(Number(value) || 0);
+  return runCoalescedSlider(`brightness:${key}`, async () => {
+    const res = await runHelper(['set-brightness', '--key', String(key || ''), '--value', String(targetVal)]);
+    cachedInspect = null;
+    return res;
+  });
 }
 
 async function setContrast({ key, value } = {}) {
-  const res = await runHelper(['set-contrast', '--key', String(key || ''), '--value', String(Math.round(Number(value) || 0))]);
-  cachedInspect = null;
-  return res;
+  const targetVal = Math.round(Number(value) || 0);
+  return runCoalescedSlider(`contrast:${key}`, async () => {
+    const res = await runHelper(['set-contrast', '--key', String(key || ''), '--value', String(targetVal)]);
+    cachedInspect = null;
+    return res;
+  });
 }
 
 async function setInputSource({ key, vcp } = {}) {
@@ -1114,17 +1195,19 @@ async function setInputSource({ key, vcp } = {}) {
 
 async function setGamma({ gdiDeviceName, brightness = 1, warmth = 0, gamma = 1, reset = false } = {}) {
   if (!gdiDeviceName) throw new Error('Display GDI device name is required.');
-  const args = ['set-gamma', '--gdi', String(gdiDeviceName)];
-  if (reset) {
-    args.push('--reset');
-    delete gammaStates[gdiDeviceName];
-  } else {
-    args.push('--brightness', String(brightness), '--warmth', String(warmth), '--gamma', String(gamma));
-    gammaStates[gdiDeviceName] = { brightness, warmth, gamma };
-  }
-  const res = await runHelper(args);
-  broadcastStateChanged({ gammaStates: { ...gammaStates } });
-  return res;
+  return runCoalescedSlider(`gamma:${gdiDeviceName}`, async () => {
+    const args = ['set-gamma', '--gdi', String(gdiDeviceName)];
+    if (reset) {
+      args.push('--reset');
+      delete gammaStates[gdiDeviceName];
+    } else {
+      args.push('--brightness', String(brightness), '--warmth', String(warmth), '--gamma', String(gamma));
+      gammaStates[gdiDeviceName] = { brightness, warmth, gamma };
+    }
+    const res = await runHelper(args);
+    broadcastStateChanged({ gammaStates: { ...gammaStates } });
+    return res;
+  });
 }
 
 // ── Windows & Always-On-Top ───────────────────────────────────────────────────

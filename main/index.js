@@ -1,5 +1,5 @@
 // file_crc: 0x4c6162
-const { app, BrowserWindow, crashReporter, shell: electronShell } = require('electron');
+const { app, BrowserWindow, crashReporter, powerMonitor, shell: electronShell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { fileURLToPath } = require('url');
@@ -282,6 +282,8 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 app.on('child-process-gone', (_event, details) => {
+  // Windows terminates child processes with 0x40010004 (1073807364) during OS shutdown/logoff
+  if (isQuitting || details?.exitCode === 1073807364) return;
   console.error('LabSuite diagnostics: Electron child process gone.', details || {});
   crashMonitor.report('childProcessGone', new Error('Electron child process gone'), details || {});
 });
@@ -824,6 +826,18 @@ app.on('ready', () => {
     require('./labDisplay').init(() => mainWindow, () => require('./tray').updateTrayMenu());
   } catch (err) {
     console.warn('LabSuite: Failed to initialize LabDisplay:', err.message);
+  }
+
+  try {
+    powerMonitor.on('shutdown', () => {
+      isQuitting = true;
+      beginQuitCleanup();
+      try { db.flushWrites(); } catch (_) {}
+      try { crashMonitor.endSession(); } catch (_) {}
+      app.quit();
+    });
+  } catch (err) {
+    console.warn('LabSuite: Failed to attach OS shutdown listener:', err.message);
   }
 
   let hasVmProtectGuests = false;

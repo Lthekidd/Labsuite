@@ -1732,14 +1732,35 @@ namespace LabDisplayHelper
         // ── DDC / WMI Brightness, Contrast, Input ──────────────────────────────
         static HMonitorInfo FindActiveHMonitorByKey(string key)
         {
-            var inspected = HandleInspect(false);
-            var displays = (List<Dictionary<string, object>>)inspected["displays"];
-            var match = displays.Find(d => string.Equals(d["key"].ToString(), key, StringComparison.OrdinalIgnoreCase));
-            if (match == null) return null;
-            string gdiName = match["gdiDeviceName"].ToString();
-            if (string.IsNullOrEmpty(gdiName)) return null;
+            uint pCount = 0, mCount = 0;
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out pCount, out mCount) != 0 || pCount == 0)
+            {
+                return null;
+            }
+            var paths = new DISPLAYCONFIG_PATH_INFO[pCount];
+            var modes = new DISPLAYCONFIG_MODE_INFO[mCount];
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pCount, paths, ref mCount, modes, IntPtr.Zero) != 0)
+            {
+                return null;
+            }
+
             var hMons = GetActiveHMonitors();
-            return hMons.Find(m => string.Equals(m.GdiDeviceName, gdiName, StringComparison.OrdinalIgnoreCase));
+            for (int i = 0; i < pCount; i++)
+            {
+                var p = paths[i];
+                var meta = GetTargetDeviceName(p.targetInfo.adapterId, p.targetInfo.id);
+                string tKey = TargetKey(p.targetInfo.adapterId, p.targetInfo.id, meta.monitorDevicePath);
+                if (string.Equals(tKey, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    string gdiName = GetSourceGdiName(p.sourceInfo.adapterId, p.sourceInfo.id);
+                    if (!string.IsNullOrEmpty(gdiName))
+                    {
+                        var found = hMons.Find(m => string.Equals(m.GdiDeviceName, gdiName, StringComparison.OrdinalIgnoreCase));
+                        if (found != null) return found;
+                    }
+                }
+            }
+            return null;
         }
 
         static Dictionary<string, object> HandleSetBrightness(string key, int percent)
