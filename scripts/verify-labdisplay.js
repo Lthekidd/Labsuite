@@ -90,6 +90,8 @@ async function main() {
   assert.ok(appJsx.includes("labdisplay: createModuleLoader"), 'App.jsx must register labdisplay workspace loader');
   assert.ok(standalone.includes('labdisplay-picker'), 'StandaloneApp must handle labdisplay-picker overlay');
   assert.ok(tray.includes("label: 'LabDisplay'"), 'tray.js must integrate LabDisplay submenu');
+  const labDisplayUi = fs.readFileSync(path.join(root, 'renderer', 'apps', 'LabDisplay.jsx'), 'utf8');
+  assert.ok(labDisplayUi.includes('const savedLayout ='), 'LabDisplay.jsx Zone Layouts tab must define savedLayout before rendering');
   console.log('[PASS] IPC contract & UI integration verified');
 
   // Verify safety guard & pure combo/zone helpers

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.64 - 2026-12-31
+
+### LabDisplay: Fix Zone Layouts ReferenceError
+- Defined `savedLayout` cleanly in the Zone Layouts tab of `LabDisplay.jsx` so switching to **Zone Layouts** never throws `ReferenceError: savedLayout is not defined`.
+- Added SSR render smoke verification across LabDisplay tabs to catch undefined UI variables before release.
+
 ## 2.10.63 - 2026-12-31
 
 ### LabDisplay: Fixed Shift+Drag FancyZones & Starred Tray Favorites

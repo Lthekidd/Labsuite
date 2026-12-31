@@ -1742,7 +1742,8 @@ export default function LabDisplay({ active = true }) {
           const templates = state?.zoneTemplates || [];
           const zoneLayouts = state?.zoneLayouts || {};
           const mon = selectedDisplay || displays[0];
-          const monCfg = (mon && zoneLayouts[mon.key]) || { templateId: 'none', gapPx: 8, assignments: [] };
+          const savedLayout = (mon && zoneLayouts[mon.key]) || null;
+          const monCfg = savedLayout || { templateId: 'none', gapPx: 8, assignments: [] };
           const currentTemplate = templates.find(t => t.id === monCfg.templateId) || templates[0] || { id: 'none', name: 'Freeform', rects: [] };
           const isPortraitMon = mon && (mon.rotation === 90 || mon.rotation === 270 || (mon.bounds?.height > mon.bounds?.width));
           const previewW = isPortraitMon ? 190 : 340;
