@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10.63 - 2026-12-31
+
+### LabDisplay: Fixed Shift+Drag FancyZones & Starred Tray Favorites
+- Fixed `zone-watcher` border-vs-move detection in `LabDisplayHelper.exe` (`WM_NCHITTEST` `HTLEFT..HTBOTTOMRIGHT` check instead of window size delta), fixing Shift+Drag when dragging Windows 11 snapped windows or crossing monitors with different DPI scales.
+- Added support for both **Hold Shift while dragging** and **Quick-Tap Shift during drag** (`_shiftLocked`) to toggle the translucent FancyZones overlay on screen until drop (`Esc` or another tap cancels).
+- Added `SWP_NOMOVE | SWP_NOSIZE` after `UpdateLayeredWindow` and automatic `zone-watcher` sync when opening LabDisplay, logging errors instead of swallowing them.
+- Added **Star (Favorite)** buttons to **Instant Monitor Combinations** and **Saved Display Profiles**, surfacing all starred items directly at the top level of the LabSuite taskbar tray right-click menu with live custom monitor labels.
+
 ## 2.10.62 - 2026-12-28
 
 ### LabDisplay: Shift + Drag FancyZones Overlay (0% Idle CPU)

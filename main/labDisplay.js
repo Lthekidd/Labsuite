@@ -535,6 +535,98 @@ function persistProfiles(profiles) {
   }
 }
 
+function canonicalComboId(keys) {
+  return (Array.isArray(keys) ? keys : [])
+    .map(k => String(k || '').trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join('|');
+}
+
+function getFavoriteCombos() {
+  try {
+    const parsed = JSON.parse(db.getSetting('labdisplay_favorite_combos') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function persistFavoriteCombos(favorites) {
+  db.setSetting('labdisplay_favorite_combos', JSON.stringify(favorites || []));
+  if (typeof trayUpdater === 'function') {
+    try { trayUpdater(); } catch (_) {}
+  }
+}
+
+function formatFavoriteComboLabel(fav) {
+  const keys = Array.isArray(fav?.keys) ? fav.keys : [];
+  if (keys.length === 0) return String(fav?.label || 'Display Combo');
+
+  const memory = getMonitorMemory();
+  const home = getHomeLayout();
+  const resolved = keys.map(k => {
+    const mem = memory[k] || {};
+    const hm = home[k] || {};
+    return {
+      key: k,
+      slot: mem.slotNumber || hm.slotNumber || null,
+      label: normalizeMonitorLabel(mem.customLabel || hm.customLabel || '') || mem.friendlyName || hm.friendlyName || ''
+    };
+  });
+
+  if (resolved.every(r => r.slot || r.label)) {
+    resolved.sort((a, b) => (a.slot || 99) - (b.slot || 99));
+    const totalKnown = Math.max(Object.keys(memory).length, resolved.length);
+    if (resolved.length === 1) {
+      const item = resolved[0];
+      return item.label ? `#${item.slot || '?'} ${item.label} Only` : `Display ${item.slot || '?'} Only`;
+    }
+    if (resolved.length === totalKnown && totalKnown >= 2 && resolved.every(r => r.slot)) {
+      return `All ${totalKnown} (${resolved.map(r => r.slot).join(' + ')})`;
+    }
+    return resolved.map(r => (r.slot && r.label ? `${r.slot}·${r.label}` : (r.label || `Display ${r.slot}`))).join(' + ');
+  }
+
+  return String(fav?.label || `Displays (${keys.length})`);
+}
+
+async function toggleFavoriteCombo({ keys = [], label = '' } = {}) {
+  const cleanKeys = (Array.isArray(keys) ? keys : []).map(k => String(k || '').trim()).filter(Boolean);
+  if (cleanKeys.length === 0) {
+    throw new Error('Select at least one monitor combination to favorite.');
+  }
+  const id = canonicalComboId(cleanKeys);
+  const favorites = getFavoriteCombos();
+  const idx = favorites.findIndex(f => canonicalComboId(f.keys) === id);
+  let starred = false;
+  if (idx >= 0) {
+    favorites.splice(idx, 1);
+  } else {
+    favorites.push({
+      id,
+      keys: cleanKeys,
+      label: String(label || '').trim() || `Combo (${cleanKeys.length})`
+    });
+    starred = true;
+  }
+  persistFavoriteCombos(favorites);
+  broadcastStateChanged({ favoritesChanged: true });
+  return { ok: true, starred, favoriteCombos: favorites };
+}
+
+async function toggleFavoriteProfile({ id } = {}) {
+  const targetId = String(id || '').trim();
+  if (!targetId) throw new Error('Profile id is required.');
+  const profiles = getProfiles();
+  const target = profiles.find(p => p.id === targetId);
+  if (!target) throw new Error('Profile not found.');
+  target.favorite = !Boolean(target.favorite);
+  persistProfiles(profiles);
+  broadcastStateChanged({ favoritesChanged: true });
+  return { ok: true, favorite: target.favorite, profiles };
+}
+
 function isLabDisplayInstalled() {
   try {
     const installed = JSON.parse(db.getSetting('installed_apps') || '[]');
@@ -658,6 +750,7 @@ function buildPublicState(inspectResult) {
     displays: Array.isArray(safeInspect.displays) ? safeInspect.displays : [],
     virtualDesktop: safeInspect.virtualDesktop || { x: 0, y: 0, width: 0, height: 0, activeCount: 0, totalAvailableCount: 0 },
     profiles: getProfiles(),
+    favoriteCombos: getFavoriteCombos(),
     settings: getSettings(),
     homeLayout: getHomeLayout(),
     zoneLayouts: getZoneLayouts(),
@@ -678,6 +771,9 @@ async function getState({ refresh = true } = {}) {
     const res = await runHelper(['inspect']);
     res.displays = syncMemoryAndEnrichDisplays(res.displays, { updateHomeIfAllActive: false });
     cachedInspect = res;
+    syncZoneWatcher({ inspectResult: cachedInspect }).catch(err => {
+      console.warn('LabDisplay: zone-watcher sync failed:', err.message);
+    });
   }
   return buildPublicState(cachedInspect);
 }
@@ -934,7 +1030,11 @@ async function renumberMonitorsLeftToRight() {
 
   saveMonitorMemory(memory);
   saveHomeLayoutMap(home);
-  return getState({ refresh: true });
+  const state = await getState({ refresh: true });
+  if (typeof trayUpdater === 'function') {
+    try { trayUpdater(); } catch (_) {}
+  }
+  return state;
 }
 
 async function setMonitorLabel({ key, label = '' } = {}) {
@@ -959,13 +1059,23 @@ async function setMonitorLabel({ key, label = '' } = {}) {
     cachedInspect.displays = syncMemoryAndEnrichDisplays(cachedInspect.displays, { updateHomeIfAllActive: false });
     const state = buildPublicState(cachedInspect);
     broadcastStateChanged({ labelChanged: true });
-    syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
+    if (typeof trayUpdater === 'function') {
+      try { trayUpdater(); } catch (_) {}
+    }
+    syncZoneWatcher({ inspectResult: cachedInspect }).catch(err => {
+      console.warn('LabDisplay: zone-watcher sync failed:', err.message);
+    });
     return state;
   }
 
   const state = await getState({ refresh: true });
   broadcastStateChanged({ labelChanged: true });
-  syncZoneWatcher({ inspectResult: cachedInspect }).catch(() => {});
+  if (typeof trayUpdater === 'function') {
+    try { trayUpdater(); } catch (_) {}
+  }
+  syncZoneWatcher({ inspectResult: cachedInspect }).catch(err => {
+    console.warn('LabDisplay: zone-watcher sync failed:', err.message);
+  });
   return state;
 }
 
@@ -1007,6 +1117,7 @@ async function saveProfile({ id, name, hotkey = '', restoreWindows = false, capt
       name: trimmedName,
       hotkey: normalizedHotkey,
       restoreWindows: Boolean(restoreWindows),
+      favorite: Boolean(prev.favorite),
       monitors: monitorConfigs,
       windowsSnapshot: windowsSnapshot !== null ? windowsSnapshot : (restoreWindows ? prev.windowsSnapshot : null),
       updatedAt: now
@@ -1017,6 +1128,7 @@ async function saveProfile({ id, name, hotkey = '', restoreWindows = false, capt
       name: trimmedName,
       hotkey: normalizedHotkey,
       restoreWindows: Boolean(restoreWindows),
+      favorite: false,
       monitors: monitorConfigs,
       windowsSnapshot,
       createdAt: now,
@@ -1703,7 +1815,9 @@ function init(getMainWin, updateTrayFn) {
 
   syncGlobalShortcuts();
   const bootTimer = setTimeout(() => {
-    syncZoneWatcher().catch(() => {});
+    syncZoneWatcher().catch(err => {
+      console.warn('LabDisplay: initial zone-watcher sync failed:', err.message);
+    });
   }, 1200);
   bootTimer.unref?.();
   console.log('LabDisplay initialized (Zero Idle Overhead).');
@@ -1730,6 +1844,10 @@ module.exports = {
   handleInstalledAppsChanged,
   getState,
   getProfiles,
+  getFavoriteCombos,
+  formatFavoriteComboLabel,
+  toggleFavoriteCombo,
+  toggleFavoriteProfile,
   getSettings,
   saveSettings,
   getPublicAwakeState,
@@ -1765,6 +1883,7 @@ module.exports = {
     buildOrderedComboPayload,
     computeZonePixelRects,
     syncMemoryAndEnrichDisplays,
-    buildZoneWatcherPayload
+    buildZoneWatcherPayload,
+    canonicalComboId
   }
 };

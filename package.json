@@ -1,6 +1,6 @@
 {
   "name": "labsuite",
-  "version": "2.10.62",
+  "version": "2.10.63",
   "description": "Encrypted suite of productivity tools",
   "main": "main/index.js",
   "author": "LabSuite Team",

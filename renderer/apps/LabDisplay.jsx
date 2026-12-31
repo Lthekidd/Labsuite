@@ -22,6 +22,7 @@ import { Power } from '@phosphor-icons/react/Power';
 import { PushPin } from '@phosphor-icons/react/PushPin';
 import { Sliders } from '@phosphor-icons/react/Sliders';
 import { Sparkle } from '@phosphor-icons/react/Sparkle';
+import { Star } from '@phosphor-icons/react/Star';
 import { Sun } from '@phosphor-icons/react/Sun';
 import { Trash } from '@phosphor-icons/react/Trash';
 import { Warning } from '@phosphor-icons/react/Warning';
@@ -320,7 +321,7 @@ export default function LabDisplay({ active = true }) {
       }
       if (payload?.hardwareDisplayEvent || payload?.topologyChanged || payload?.reverted || payload?.confirmed) {
         refreshState({ force: true });
-      } else if (payload?.labelChanged) {
+      } else if (payload?.labelChanged || payload?.favoritesChanged) {
         ipcRenderer?.invoke('labdisplay:getState', { refresh: false }).then(next => {
           if (next) syncLocalFromState(next, false);
         }).catch(() => {});
@@ -374,6 +375,18 @@ export default function LabDisplay({ active = true }) {
   const currentComboId = useMemo(() => {
     return displays.filter(d => d.active).map(d => d.key).join('|');
   }, [displays]);
+
+  const favoriteComboIdSet = useMemo(() => {
+    return new Set(
+      (state?.favoriteCombos || []).map(f =>
+        (Array.isArray(f?.keys) ? f.keys : [])
+          .map(k => String(k || '').trim().toLowerCase())
+          .filter(Boolean)
+          .sort()
+          .join('|')
+      )
+    );
+  }, [state?.favoriteCombos]);
 
   // ── Draft Manipulation ──────────────────────────────────────────────────────
 
@@ -822,6 +835,28 @@ export default function LabDisplay({ active = true }) {
       showNotice(clean ? `Labeled monitor as "${clean}".` : 'Cleared custom monitor label.');
     } catch (err) {
       setError(err.message || 'Failed to save monitor label.');
+    }
+  };
+
+  const handleToggleFavoriteCombo = async (combo) => {
+    try {
+      setError('');
+      const res = await ipcRenderer?.invoke('labdisplay:toggleFavoriteCombo', { keys: combo.keys, label: combo.label });
+      setState(prev => prev ? { ...prev, favoriteCombos: res?.favoriteCombos || [] } : prev);
+      showNotice(res?.starred ? `Pinned "${combo.label}" to taskbar tray menu.` : `Removed "${combo.label}" from taskbar tray.`);
+    } catch (err) {
+      setError(err.message || 'Failed to update tray favorites.');
+    }
+  };
+
+  const handleToggleFavoriteProfile = async (profile) => {
+    try {
+      setError('');
+      const res = await ipcRenderer?.invoke('labdisplay:toggleFavoriteProfile', { id: profile.id });
+      setState(prev => prev ? { ...prev, profiles: res?.profiles || prev.profiles } : prev);
+      showNotice(res?.favorite ? `Pinned "${profile.name}" to taskbar tray menu.` : `Removed "${profile.name}" from taskbar tray.`);
+    } catch (err) {
+      setError(err.message || 'Failed to update profile favorite.');
     }
   };
 
@@ -1468,39 +1503,72 @@ export default function LabDisplay({ active = true }) {
                   <div>
                     <div style={{ fontSize: '15px', fontWeight: 800 }}>Instant Monitor Combinations</div>
                     <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                      One-click toggle between all monitors, any 2-monitor pair, or a solo gaming monitor.
+                      One-click toggle between all monitors, any pair, or solo — click ★ to pin any combination to the taskbar tray icon.
                     </div>
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   {quickCombos.map(combo => {
                     const isCurrent = combo.id === currentComboId;
+                    const canonId = [...combo.keys].map(k => String(k || '').trim().toLowerCase()).sort().join('|');
+                    const isStarred = favoriteComboIdSet.has(canonId);
                     return (
-                      <button
+                      <div
                         key={combo.id}
-                        type="button"
-                        disabled={busy || isCurrent}
-                        onClick={() => handleApplyCombo(combo)}
-                        title={combo.tooltip}
                         style={{
                           height: '36px',
-                          padding: '0 14px',
                           borderRadius: '10px',
                           border: isCurrent ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)',
                           background: isCurrent ? 'var(--accent-primary-alpha)' : 'rgba(0,0,0,0.22)',
-                          color: isCurrent ? 'var(--text-secondary)' : 'var(--text-primary)',
-                          cursor: isCurrent ? 'default' : 'pointer',
-                          fontSize: '12.5px',
-                          fontWeight: 700,
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '7px'
+                          overflow: 'hidden'
                         }}
                       >
-                        <Desktop size={14} weight={isCurrent ? 'fill' : 'regular'} />
-                        {combo.label}
-                        {isCurrent && <span style={{ fontSize: '10px', opacity: 0.8 }}>(Active)</span>}
-                      </button>
+                        <button
+                          type="button"
+                          disabled={busy || isCurrent}
+                          onClick={() => handleApplyCombo(combo)}
+                          title={combo.tooltip}
+                          style={{
+                            height: '100%',
+                            padding: '0 10px 0 13px',
+                            border: 'none',
+                            background: 'transparent',
+                            color: isCurrent ? 'var(--text-secondary)' : 'var(--text-primary)',
+                            cursor: isCurrent ? 'default' : 'pointer',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '7px'
+                          }}
+                        >
+                          <Desktop size={14} weight={isCurrent ? 'fill' : 'regular'} />
+                          {combo.label}
+                          {isCurrent && <span style={{ fontSize: '10px', opacity: 0.8 }}>(Active)</span>}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggleFavoriteCombo(combo)}
+                          title={isStarred ? 'Unstar from taskbar tray menu' : 'Star (favorite) to taskbar tray menu'}
+                          style={{
+                            height: '100%',
+                            padding: '0 9px 0 6px',
+                            border: 'none',
+                            borderLeft: '1px solid rgba(255,255,255,0.07)',
+                            background: isStarred ? 'rgba(251, 191, 36, 0.12)' : 'transparent',
+                            color: isStarred ? '#fbbf24' : 'var(--text-muted)',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center'
+                          }}
+                        >
+                          <Star size={14} weight={isStarred ? 'fill' : 'regular'} />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1619,6 +1687,22 @@ export default function LabDisplay({ active = true }) {
                             type="button"
                             className="btn btn-secondary"
                             disabled={busy}
+                            onClick={() => handleToggleFavoriteProfile(profile)}
+                            title={profile.favorite ? 'Unstar from taskbar tray menu' : 'Star (favorite) to taskbar tray menu'}
+                            style={{
+                              height: '32px',
+                              padding: '0 9px',
+                              borderColor: profile.favorite ? 'rgba(251, 191, 36, 0.45)' : undefined,
+                              background: profile.favorite ? 'rgba(251, 191, 36, 0.14)' : undefined,
+                              color: profile.favorite ? '#fbbf24' : 'var(--text-muted)'
+                            }}
+                          >
+                            <Star size={14} weight={profile.favorite ? 'fill' : 'regular'} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={busy}
                             title="Overwrite this profile with current live layout"
                             onClick={() => ipcRenderer?.invoke('labdisplay:saveProfile', {
                               id: profile.id,
@@ -1710,7 +1794,7 @@ export default function LabDisplay({ active = true }) {
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                   <label
-                    title="Hold Shift while dragging any window to show this monitor's zones and snap on drop (0% idle/game FPS impact via OS WinEventHook)"
+                    title="Hold or tap Shift while dragging any window to show this monitor's zones and snap on drop (0% idle/game FPS impact via OS WinEventHook)"
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -1764,7 +1848,9 @@ export default function LabDisplay({ active = true }) {
                       <div>
                         <div style={{ fontSize: '15px', fontWeight: 800 }}>Monitor #{mon.displayNumber}{mon.customLabel ? ` (${mon.customLabel})` : ''} Zone Template</div>
                         <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                          Remembered per monitor ({mon.bounds?.width}×{mon.bounds?.height}{isPortraitMon ? ' Portrait' : ''}).
+                          Remembered per monitor ({mon.bounds?.width}×{mon.bounds?.height}{isPortraitMon ? ' Portrait' : ''}) · {savedLayout?.templateId === 'none'
+                            ? 'Shift+Drag paused on this monitor (pick a template to show zones)'
+                            : `Shift+Drag shows ${savedLayout?.templateId ? currentTemplate.name : (isPortraitMon ? '2 Rows (Auto Default)' : '2 Columns (Auto Default)')}`}.
                         </div>
                       </div>
                       <select

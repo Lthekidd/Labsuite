@@ -2363,6 +2363,8 @@ function setupIpc(mainWindowArg, getMainWindow, createAppWindow) {
   ipcMain.handle('labdisplay:saveProfile', async (_event, payload = {}) => labDisplay.saveProfile(payload));
   ipcMain.handle('labdisplay:deleteProfile', async (_event, payload = {}) => labDisplay.deleteProfile(payload));
   ipcMain.handle('labdisplay:applyProfile', async (_event, payload = {}) => labDisplay.applyProfile(payload));
+  ipcMain.handle('labdisplay:toggleFavoriteCombo', async (_event, payload = {}) => labDisplay.toggleFavoriteCombo(payload));
+  ipcMain.handle('labdisplay:toggleFavoriteProfile', async (_event, payload = {}) => labDisplay.toggleFavoriteProfile(payload));
   ipcMain.handle('labdisplay:updateSettings', async (_event, { updates } = {}) => labDisplay.saveSettings(updates));
   ipcMain.handle('labdisplay:setBrightness', async (_event, payload = {}) => labDisplay.setBrightness(payload));
   ipcMain.handle('labdisplay:setContrast', async (_event, payload = {}) => labDisplay.setContrast(payload));

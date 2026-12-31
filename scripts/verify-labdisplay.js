@@ -62,6 +62,8 @@ async function main() {
     'labdisplay:saveProfile',
     'labdisplay:deleteProfile',
     'labdisplay:applyProfile',
+    'labdisplay:toggleFavoriteCombo',
+    'labdisplay:toggleFavoriteProfile',
     'labdisplay:updateSettings',
     'labdisplay:setBrightness',
     'labdisplay:setContrast',
@@ -161,11 +163,43 @@ async function main() {
   const programCsSrc = fs.readFileSync(path.join(root, 'native', 'LabDisplayHelper', 'Program.cs'), 'utf8');
   assert.ok(programCsSrc.includes('case "zone-watcher":'), 'Native helper must expose zone-watcher command');
   assert.ok(programCsSrc.includes('SetWinEventHook('), 'Native helper must use OS SetWinEventHook for zero-idle Shift+Drag zones');
+  assert.ok(programCsSrc.includes('IsResizeHitTestAtCursor'), 'Native helper must distinguish caption moves from border resizes via WM_NCHITTEST');
+  assert.ok(programCsSrc.includes('_shiftLocked'), 'Native helper must support both Hold-Shift and Tap-Shift during drag');
 
-  // Test custom monitor label persistence across OFF/ON & enrichment
+  // Test tray favorite combos + favorite profiles formatting
   const db = require('../main/database');
+  const traySrc = fs.readFileSync(path.join(root, 'main', 'tray.js'), 'utf8');
+  assert.ok(traySrc.includes('getFavoriteCombos') && traySrc.includes('favoriteProfiles'), 'tray.js must surface starred combos and profiles directly in tray menu');
+
+  const prevFavs = db.getSetting('labdisplay_favorite_combos');
   const prevMem = db.getSetting('labdisplay_monitor_memory');
   const prevHome = db.getSetting('labdisplay_home_layout');
+  try {
+    db.setSetting('labdisplay_favorite_combos', '[]');
+    labDisplay._internal.syncMemoryAndEnrichDisplays([
+      { ...mon1, friendlyName: 'HP 27xq', active: true },
+      { ...mon2, friendlyName: 'LC27RG50', active: true },
+      { ...mon3, friendlyName: 'Q27G42ZE', active: true }
+    ]);
+    await labDisplay.setMonitorLabel({ key: 'dp-left', label: 'Vertical' });
+    await labDisplay.setMonitorLabel({ key: 'dp-mid', label: 'Gaming' });
+    const added = await labDisplay.toggleFavoriteCombo({ keys: ['dp-mid', 'dp-left'], label: '1 + 2' });
+    assert.strictEqual(added.starred, true, 'toggleFavoriteCombo must star new combo');
+    assert.strictEqual(added.favoriteCombos.length, 1, 'Favorite combo must persist');
+    const trayLabel = labDisplay.formatFavoriteComboLabel(added.favoriteCombos[0]);
+    assert.strictEqual(trayLabel, '1·Vertical + 2·Gaming', 'Tray favorite label must include slot order and custom labels');
+    const removed = await labDisplay.toggleFavoriteCombo({ keys: ['dp-left', 'dp-mid'] });
+    assert.strictEqual(removed.starred, false, 'toggleFavoriteCombo must unstar canonical key set regardless of key order');
+    assert.strictEqual(removed.favoriteCombos.length, 0, 'Unstarred combo must be removed');
+  } finally {
+    db.setSetting('labdisplay_favorite_combos', prevFavs || '[]');
+    db.setSetting('labdisplay_monitor_memory', prevMem || '{}');
+    db.setSetting('labdisplay_home_layout', prevHome || '{}');
+  }
+
+  // Test custom monitor label persistence across OFF/ON & enrichment
+  const prevMem2 = db.getSetting('labdisplay_monitor_memory');
+  const prevHome2 = db.getSetting('labdisplay_home_layout');
   try {
     await labDisplay.setMonitorLabel({ key: 'dp-left', label: '  Left Vertical\n ' });
     await labDisplay.setMonitorLabel({ key: 'dp-mid', label: 'Main 240Hz' });
@@ -186,8 +220,8 @@ async function main() {
     assert.strictEqual(cleared[0].customLabel, '', 'Blank label must clear customLabel');
     assert.strictEqual(cleared[0].displayLabel, 'HP 27xq', 'displayLabel must fall back to hardware friendlyName');
   } finally {
-    db.setSetting('labdisplay_monitor_memory', prevMem || '{}');
-    db.setSetting('labdisplay_home_layout', prevHome || '{}');
+    db.setSetting('labdisplay_monitor_memory', prevMem2 || '{}');
+    db.setSetting('labdisplay_home_layout', prevHome2 || '{}');
   }
   console.log('[PASS] Safety, 3-monitor combo memory (240Hz/90deg/order), custom monitor labels, and FancyZones layout math verified');
 

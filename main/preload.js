@@ -295,6 +295,8 @@ const INVOKE_CHANNELS = new Set([
   'labdisplay:saveProfile',
   'labdisplay:deleteProfile',
   'labdisplay:applyProfile',
+  'labdisplay:toggleFavoriteCombo',
+  'labdisplay:toggleFavoriteProfile',
   'labdisplay:updateSettings',
   'labdisplay:setBrightness',
   'labdisplay:setContrast',

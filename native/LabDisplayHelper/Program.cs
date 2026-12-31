@@ -553,7 +553,7 @@ namespace LabDisplayHelper
                         result = HandleCursorPixel();
                         break;
                     case "zone-watcher":
-                        RunZoneWatcher();
+                        RunZoneWatcher(args.Length > 1 && args[1] == "--debug");
                         return;
                     default:
                         result = new Dictionary<string, object> { { "ok", false }, { "error", "Unknown command: " + command } };
@@ -2350,6 +2350,9 @@ namespace LabDisplayHelper
         static extern bool IsZoomed(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll")]
         static extern short GetAsyncKeyState(int vKey);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -2428,6 +2431,8 @@ namespace LabDisplayHelper
         const int VK_SHIFT = 0x10;
         const int VK_ESCAPE = 0x1B;
         const uint WM_TIMER = 0x0113;
+        const uint WM_NCHITTEST = 0x0084;
+        const uint SMTO_ABORTIFHUNG = 0x0002;
         const uint WM_QUIT = 0x0012;
         const uint WM_APP_RELOAD_ZONES = 0x8001;
         static readonly UIntPtr TIMER_DRAG_POLL = new UIntPtr(101);
@@ -2463,8 +2468,10 @@ namespace LabDisplayHelper
 
         static IntPtr _dragHwnd = IntPtr.Zero;
         static RECT _dragStartRect;
-        static bool _dragWasZoomed = false;
         static bool _dragIsResize = false;
+        static bool _shiftPrevDown = false;
+        static bool _shiftLocked = false;
+        static uint _shiftPressTick = 0;
         static bool _overlayVisible = false;
         static int _drawnMonitorIdx = -1;
         static int _drawnZoneIdx = -1;
@@ -2692,7 +2699,8 @@ namespace LabDisplayHelper
                         SourceConstantAlpha = 255,
                         AlphaFormat = 1 // AC_SRC_ALPHA
                     };
-                    UpdateLayeredWindow(_overlayHwnd, screenDc, ref ptDst, ref size, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                    bool ulwOk = UpdateLayeredWindow(_overlayHwnd, screenDc, ref ptDst, ref size, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                    LogWatcher("UpdateLayeredWindow ok=" + ulwOk + " err=" + Marshal.GetLastWin32Error() + " dst=" + mon.BoundsX + "," + mon.BoundsY + " " + w + "x" + h);
                 }
                 finally
                 {
@@ -2703,10 +2711,29 @@ namespace LabDisplayHelper
                 }
             }
 
-            SetWindowPos(_overlayHwnd, HWND_TOPMOST, mon.BoundsX, mon.BoundsY, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(_overlayHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             _overlayVisible = true;
             _drawnMonitorIdx = monitorIdx;
             _drawnZoneIdx = hoveredZoneIdx;
+        }
+
+        static bool IsResizeHitTestAtCursor(IntPtr hWnd)
+        {
+            try
+            {
+                POINTL pt;
+                if (!GetCursorPos(out pt)) return false;
+                IntPtr lParam = new IntPtr(((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF));
+                IntPtr hit = IntPtr.Zero;
+                IntPtr sent = SendMessageTimeout(hWnd, WM_NCHITTEST, IntPtr.Zero, lParam, SMTO_ABORTIFHUNG, 40, out hit);
+                if (sent == IntPtr.Zero) return false;
+                long code = hit.ToInt64();
+                return code >= 10 && code <= 17; // HTLEFT..HTBOTTOMRIGHT
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         static void EvaluateActiveDragZones()
@@ -2715,25 +2742,12 @@ namespace LabDisplayHelper
             {
                 KillTimer(_overlayHwnd, TIMER_DRAG_POLL);
                 _dragHwnd = IntPtr.Zero;
+                _shiftLocked = false;
+                _shiftPrevDown = false;
                 HideZoneOverlay();
                 return;
             }
 
-            RECT curRc;
-            if (!GetWindowRect(_dragHwnd, out curRc))
-            {
-                HideZoneOverlay();
-                return;
-            }
-
-            int sw = _dragStartRect.right - _dragStartRect.left;
-            int sh = _dragStartRect.bottom - _dragStartRect.top;
-            int cw = curRc.right - curRc.left;
-            int ch = curRc.bottom - curRc.top;
-            if (!_dragWasZoomed && (Math.Abs(cw - sw) > 4 || Math.Abs(ch - sh) > 4))
-            {
-                _dragIsResize = true;
-            }
             if (_dragIsResize)
             {
                 HideZoneOverlay();
@@ -2742,7 +2756,34 @@ namespace LabDisplayHelper
 
             bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
             bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-            if (!shiftDown || escDown)
+            if (escDown)
+            {
+                _shiftLocked = false;
+                _shiftPrevDown = shiftDown;
+                HideZoneOverlay();
+                return;
+            }
+
+            // Support BOTH Hold-Shift while dragging AND quick click/tap-Shift to toggle zone lock during a drag
+            if (shiftDown && !_shiftPrevDown)
+            {
+                _shiftPressTick = unchecked((uint)Environment.TickCount);
+            }
+            else if (!shiftDown && _shiftPrevDown)
+            {
+                uint heldMs = unchecked((uint)Environment.TickCount - _shiftPressTick);
+                if (heldMs <= 420)
+                {
+                    _shiftLocked = !_shiftLocked;
+                }
+                else
+                {
+                    _shiftLocked = false;
+                }
+            }
+            _shiftPrevDown = shiftDown;
+
+            if (!shiftDown && !_shiftLocked)
             {
                 HideZoneOverlay();
                 return;
@@ -2814,27 +2855,33 @@ namespace LabDisplayHelper
 
             if (eventType == EVENT_SYSTEM_MOVESIZESTART)
             {
-                if (!IsEligibleDragWindow(hwnd)) return;
+                bool elig = IsEligibleDragWindow(hwnd);
+                LogWatcher("MOVESIZESTART hwnd=" + hwnd + " eligible=" + elig);
+                if (!elig) return;
                 RECT startRc;
                 if (!GetWindowRect(hwnd, out startRc)) return;
 
                 _dragHwnd = hwnd;
                 _dragStartRect = startRc;
-                _dragWasZoomed = IsZoomed(hwnd);
-                _dragIsResize = false;
+                _dragIsResize = IsResizeHitTestAtCursor(hwnd);
+                _shiftPrevDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                _shiftPressTick = unchecked((uint)Environment.TickCount);
+                _shiftLocked = false;
                 _pendingSnapZone = null;
+                LogWatcher("MOVESIZESTART resize=" + _dragIsResize + " shift=" + _shiftPrevDown);
                 SetTimer(_overlayHwnd, TIMER_DRAG_POLL, 20, IntPtr.Zero);
                 EvaluateActiveDragZones();
             }
             else if (eventType == EVENT_SYSTEM_MOVESIZEEND)
             {
+                LogWatcher("MOVESIZEEND hwnd=" + hwnd + " visible=" + _overlayVisible + " locked=" + _shiftLocked + " resize=" + _dragIsResize);
                 KillTimer(_overlayHwnd, TIMER_DRAG_POLL);
                 IntPtr finishedHwnd = _dragHwnd;
                 WatcherZoneRect snapTarget = null;
                 bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                 bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
 
-                if (finishedHwnd != IntPtr.Zero && _overlayVisible && !_dragIsResize && shiftDown && !escDown)
+                if (finishedHwnd != IntPtr.Zero && _overlayVisible && !_dragIsResize && (shiftDown || _shiftLocked) && !escDown)
                 {
                     snapTarget = _pendingSnapZone;
                 }
@@ -2842,6 +2889,8 @@ namespace LabDisplayHelper
                 HideZoneOverlay();
                 _dragHwnd = IntPtr.Zero;
                 _dragIsResize = false;
+                _shiftLocked = false;
+                _shiftPrevDown = false;
 
                 if (snapTarget != null && finishedHwnd == hwnd)
                 {
@@ -2870,13 +2919,23 @@ namespace LabDisplayHelper
             return DefWindowProc(hWnd, msg, wParam, lParam);
         }
 
-        static void RunZoneWatcher()
+        static bool _watcherDebug = false;
+
+        static void LogWatcher(string msg)
         {
+            if (_watcherDebug) Console.Error.WriteLine("[zone-watcher] " + msg);
+        }
+
+        static void RunZoneWatcher(bool debug)
+        {
+            _watcherDebug = debug;
             _watcherThreadId = GetCurrentThreadId();
+            LogWatcher("started tid=" + _watcherThreadId);
 
             string firstLine = Console.ReadLine();
-            if (firstLine == null) return;
+            if (firstLine == null) { LogWatcher("firstLine null"); return; }
             ParseZoneWatcherConfigLine(firstLine);
+            LogWatcher("parsed monitors=" + _watcherMonitors.Count);
 
             _wndProcKeepAlive = new WndProcDelegate(ZoneOverlayWndProc);
             IntPtr hInstance = GetModuleHandle(null);
@@ -2895,7 +2954,8 @@ namespace LabDisplayHelper
                 lpszClassName = "LabDisplayZoneOverlay",
                 hIconSm = IntPtr.Zero
             };
-            RegisterClassEx(ref wcx);
+            ushort atom = RegisterClassEx(ref wcx);
+            LogWatcher("RegisterClassEx atom=" + atom + " err=" + Marshal.GetLastWin32Error());
 
             _overlayHwnd = CreateWindowEx(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | (uint)WS_EX_TOPMOST | (uint)WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -2911,6 +2971,7 @@ namespace LabDisplayHelper
                 hInstance,
                 IntPtr.Zero
             );
+            LogWatcher("CreateWindowEx hwnd=" + _overlayHwnd + " err=" + Marshal.GetLastWin32Error());
 
             _winEventKeepAlive = new WinEventDelegate(ZoneWinEventCallback);
             IntPtr hook = SetWinEventHook(
@@ -2922,6 +2983,7 @@ namespace LabDisplayHelper
                 0,
                 WINEVENT_OUTOFCONTEXT
             );
+            LogWatcher("SetWinEventHook hook=" + hook + " err=" + Marshal.GetLastWin32Error());
 
             var readerThread = new Thread(delegate()
             {

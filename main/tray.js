@@ -358,14 +358,62 @@ function updateTrayMenu() {
 
   if (labDisplay.isSupported() && labDisplay.isLabDisplayInstalled()) {
     const profiles = labDisplay.getProfiles();
+    const favoriteCombos = labDisplay.getFavoriteCombos();
+    const favoriteProfiles = profiles.filter(p => p.favorite);
     const awake = labDisplay.getPublicAwakeState();
+    const settings = labDisplay.getSettings();
+    const requireConfirm = Boolean(settings.confirmSavedProfiles);
     const displaySubmenu = [];
+
+    // Pin starred combinations & profiles directly to the top-level tray right-click menu
+    if (favoriteCombos.length > 0 || favoriteProfiles.length > 0) {
+      const topFavorites = [];
+      for (const fav of favoriteCombos) {
+        const favLabel = labDisplay.formatFavoriteComboLabel(fav);
+        topFavorites.push({
+          label: `★ ${favLabel}`,
+          click: () => {
+            labDisplay.applyCombo({ keys: fav.keys, requireConfirm }).catch(error => {
+              console.error('Tray: failed to apply favorite display combo:', error.message);
+            });
+          }
+        });
+      }
+      for (const prof of favoriteProfiles) {
+        topFavorites.push({
+          label: `★ ${prof.name}`,
+          click: () => {
+            labDisplay.applyProfile({ id: prof.id }).catch(error => {
+              console.error('Tray: failed to apply favorite display profile:', error.message);
+            });
+          }
+        });
+      }
+      topFavorites.push({ type: 'separator' });
+      template.splice(template.length - 1, 0, ...topFavorites);
+    }
+
+    if (favoriteCombos.length > 0) {
+      for (const fav of favoriteCombos) {
+        const favLabel = labDisplay.formatFavoriteComboLabel(fav);
+        displaySubmenu.push({
+          label: `★ ${favLabel}`,
+          click: () => {
+            labDisplay.applyCombo({ keys: fav.keys, requireConfirm }).catch(error => {
+              console.error('Tray: failed to apply favorite display combo:', error.message);
+            });
+          }
+        });
+      }
+      displaySubmenu.push({ type: 'separator' });
+    }
 
     if (profiles.length > 0) {
       for (const profile of profiles) {
         const enabledCount = Array.isArray(profile.monitors) ? profile.monitors.filter(m => m.enabled).length : 0;
+        const starPrefix = profile.favorite ? '★ ' : '';
         displaySubmenu.push({
-          label: `${profile.name}${enabledCount ? ` (${enabledCount} display${enabledCount === 1 ? '' : 's'})` : ''}`,
+          label: `${starPrefix}${profile.name}${enabledCount ? ` (${enabledCount} display${enabledCount === 1 ? '' : 's'})` : ''}`,
           click: () => {
             labDisplay.applyProfile({ id: profile.id }).catch(error => {
               console.error('Tray: failed to apply display profile:', error.message);
